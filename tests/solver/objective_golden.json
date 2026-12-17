@@ -2,33 +2,33 @@
   "academic_override": {
     "has_objective": true,
     "num_attending_variables": 465,
-    "num_constraints": 226796,
+    "num_constraints": 226772,
     "num_decisions": 368,
     "num_in_clinic_entries": 11040,
-    "num_variables": 66069,
-    "proto_sha256": "d60b6d0cef6a3cd2b008a879431d6ec6b6f7e492708a3f8231ba63d689c93bef",
+    "num_variables": 66061,
+    "proto_sha256": "b09724c8b3bca51306416901366880a066ebb3142ed984641086ba7ee95448c7",
     "quality_bound": 1622560,
     "stability_comparisons": 0
   },
   "all_goals_enabled": {
     "has_objective": true,
     "num_attending_variables": 465,
-    "num_constraints": 231432,
+    "num_constraints": 231408,
     "num_decisions": 368,
     "num_in_clinic_entries": 11039,
-    "num_variables": 68858,
-    "proto_sha256": "3bdc16b55c69d7b168fde0cde463cfc23ea79ec9b6f58567f487a00bfd5035b4",
+    "num_variables": 68850,
+    "proto_sha256": "ac5002f0a14b4dd7080788d3b8bdb89b1fd26846695053cf505e06590ffa03db",
     "quality_bound": 1633720,
     "stability_comparisons": 0
   },
   "configured_sample": {
     "has_objective": true,
     "num_attending_variables": 465,
-    "num_constraints": 226782,
+    "num_constraints": 226758,
     "num_decisions": 368,
     "num_in_clinic_entries": 11039,
-    "num_variables": 66068,
-    "proto_sha256": "02b9286d94bb2eee58229cdf193a8d75565e7404e26f6ec0dd99e1bf8fc310af",
+    "num_variables": 66060,
+    "proto_sha256": "b9244b1b5e1e0474b0f544e2ce032dea870824d3d2720036f38754e55a2989cd",
     "quality_bound": 1622560,
     "stability_comparisons": 0
   }

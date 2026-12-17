@@ -56,6 +56,18 @@
   is undone. A warning reports anything left out because its resident, rotation, block
   length, attending, or clinic was removed.
 - Solves reserve preceptors for resident sessions locked at an attending-managed clinic.
+- **Desktop**: Closing the window clears the recovery checkpoint and removes temporary
+  session files reliably, so cleanly closed documents do not reopen as recovered drafts.
+- Header Save, Save as…, Close, Workspace settings, and solve-status pills stay current
+  after workspace edits without reloading the page.
+- Clinic closure edits keep each clinic's own closure names on shared dates, removing an
+  unused training level cleans up its elective eligibility, resident locks respect
+  individual overrides and waivers, and clinic PDF calendars normalize dashes and middle
+  dots cleanly.
+- Placeholder-elective solves honor elective locks, waiving a full rotation group
+  validates cleanly, unstaffed training levels no longer block solves on rotation
+  minimums, and time-limited solves preserve time for post-search clinic staffing polish
+  and stability-first optimization without saving timed-out runs as working drafts.
 
 ### Removed
 

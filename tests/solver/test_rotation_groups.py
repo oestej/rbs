@@ -385,3 +385,63 @@ def test_one_companion_occurrence_cannot_satisfy_two_anchor_blocks() -> None:
     )
 
     assert _solve_status(SchedulerInput.model_validate(raw)) == cp_model.INFEASIBLE
+
+
+def test_waiving_a_full_symmetric_rotation_group_validates_cleanly() -> None:
+    from rbs.models.case_blocks import ResidentRotationOverride, ResidentRotationWaiver
+    from rbs.models.enums import RotationKind, SolverEngineName, SolverStatus
+    from rbs.models.schedule import Assignment, Schedule, ScheduleMeta
+    from rbs.solver.readiness import check_solve_readiness
+    from rbs.solver.validation_electives import _validate_rotation_groups
+
+    instance = _group_problem([("a", 1), ("b", 1)])
+    # Waiving both members of the symmetric group and filling the 2 weeks with x leaves 0 clusters.
+    waived_all = instance.revised(
+        resident_rotation_waivers=[
+            ResidentRotationWaiver(resident_id="resident-001", rotation_id="a", duration_weeks=1),
+            ResidentRotationWaiver(resident_id="resident-001", rotation_id="b", duration_weeks=1),
+        ],
+        resident_rotation_overrides=[
+            ResidentRotationOverride(resident_id="resident-001", rotation_id="x", duration_weeks=1),
+            ResidentRotationOverride(resident_id="resident-001", rotation_id="x", duration_weeks=1),
+        ],
+    )
+    assert _solve_status(waived_all) in {cp_model.OPTIMAL, cp_model.FEASIBLE}
+
+    schedule = Schedule(
+        meta=ScheduleMeta(
+            academic_year=waived_all.academic_year,
+            engine=SolverEngineName.CP_SAT,
+            status=SolverStatus.OPTIMAL,
+            solver_status=SolverStatus.OPTIMAL,
+        ),
+        assignments=[
+            Assignment(
+                resident_id="resident-001",
+                rotation_id="x",
+                kind=RotationKind.STANDARD,
+                start_week=week,
+                end_week=week,
+                weeks=[week],
+                block_start_week=week,
+                block_duration_weeks=1,
+            )
+            for week in range(1, 53)
+        ],
+    )
+    errors: list[str] = []
+    _validate_rotation_groups(waived_all, schedule, True, errors)
+    assert errors == []
+
+    # Waiving only one member of a symmetric group must be flagged by readiness.
+    waived_partial = instance.revised(
+        resident_rotation_waivers=[
+            ResidentRotationWaiver(resident_id="resident-001", rotation_id="a", duration_weeks=1),
+        ],
+        resident_rotation_overrides=[
+            ResidentRotationOverride(resident_id="resident-001", rotation_id="x", duration_weeks=1),
+        ],
+    )
+    readiness = check_solve_readiness(waived_partial)
+    assert not readiness.ready
+    assert any(issue.code == "unmatched_rotation_group_waiver" for issue in readiness.issues)

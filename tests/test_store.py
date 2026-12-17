@@ -1044,3 +1044,48 @@ def test_persisted_v7_catalogs_are_rejected_on_load(tmp_path) -> None:
 
     with pytest.raises(ValidationError, match="Input should be 10"):
         Store(path).get(workspace_id)
+
+
+def test_delete_current_workspace_keeps_export_valid_for_commit_listeners(tmp_path) -> None:
+    store = Store(tmp_path / "delete-listener.sqlite")
+    store.init()
+    first = store.create("First", sample_instance())
+    second = store.create("Second", sample_instance())
+    assert store.current_id() == second.id
+
+    exports: list[str] = []
+    errors: list[Exception] = []
+
+    def listener() -> None:
+        try:
+            exports.append(store.export_rbsc())
+        except Exception as exc:
+            errors.append(exc)
+
+    store.add_commit_listener(listener)
+    store.delete(second.id, expected_workspace_revision=second.workspace_revision)
+
+    assert not errors
+    assert len(exports) == 1
+    assert store.current_id() == first.id
+    exported_state = json.loads(exports[0])
+    assert exported_state["current_workspace_id"] == first.id
+
+
+def test_repeat_store_init_does_not_fire_commit_listeners(tmp_path) -> None:
+    store = Store(tmp_path / "repeat-init.sqlite")
+    store.init()
+    fires = []
+    store.add_commit_listener(lambda: fires.append(True))
+
+    store.init()
+
+    assert fires == []
+
+
+def test_set_current_rejects_missing_workspace_id(tmp_path) -> None:
+    store = Store(tmp_path / "set-current.sqlite")
+    store.init()
+
+    with pytest.raises(KeyError):
+        store.set_current(99999)

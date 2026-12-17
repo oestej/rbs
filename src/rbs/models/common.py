@@ -26,8 +26,17 @@ class StrictModel(BaseModel):
         combination. Domain operations should use this helper for accepted
         edits and reserve ``model_copy`` for deliberately transient values.
         """
-        draft = self.model_copy(update=updates)
-        return type(self).model_validate(draft.model_dump(mode="json"))
+        cls = type(self)
+        allowed = set(cls.model_fields) | {
+            field.alias for field in cls.model_fields.values() if field.alias is not None
+        }
+        unknown = {key: value for key, value in updates.items() if key not in allowed}
+        known_updates = {key: value for key, value in updates.items() if key in allowed}
+        draft = self.model_copy(update=known_updates) if known_updates else self
+        payload = draft.model_dump(mode="json")
+        if unknown:
+            payload.update(unknown)
+        return cls.model_validate(payload)
 
     def model_copy(
         self,

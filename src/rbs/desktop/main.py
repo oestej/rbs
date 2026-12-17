@@ -182,7 +182,42 @@ def run_desktop(options: DesktopOptions) -> int:
     logger = get_logger("desktop")
     native_environment: dict[str, str | None] = {}
     host = None
-    clean_exit = False
+    failed = False
+    cleaned_up = False
+    shutdown_handler = None
+    nicegui_app = None
+
+    def _cleanup(*, clear_recovery: bool) -> None:
+        nonlocal cleaned_up
+        if cleaned_up:
+            return
+        cleaned_up = True
+        if clear_recovery and host is not None:
+            documents = host.document_io
+            if (
+                documents is not None
+                and not documents.clear_recovery_checkpoint()
+            ):
+                logger.warning("recovery.cleanup_failed")
+        if options.remove_state_db_on_exit:
+            try:
+                if host is not None:
+                    principal = host.principal(None)
+                    if principal is not None:
+                        host.store_for(principal).invalidate(
+                            "desktop application has closed"
+                        )
+                remove_desktop_state_db(options.state_db)
+            except OSError:
+                logger.warning("database.cleanup_failed", exc_info=True)
+        logger.info("application.stopped")
+        runtime.close()
+        for key, previous in native_environment.items():
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
+
     try:
         logger.info("application.started")
         if diagnostics_settings.error_code is not None:
@@ -255,6 +290,17 @@ def run_desktop(options: DesktopOptions) -> int:
                 verbose_logging=diagnostics.verbose_logging,
             ).install(nicegui_app.native)
 
+        # NiceGUI's native window-close path calls nicegui.core.stop_and_exit(),
+        # which runs on_shutdown handlers and then terminates via os._exit(0),
+        # bypassing any trailing finally block after serve(). Register an
+        # idempotent shutdown hook so orderly closes still clear the recovery
+        # checkpoint, remove ephemeral state, and flush logs.
+        def _on_nicegui_shutdown() -> None:
+            _cleanup(clear_recovery=not failed)
+
+        shutdown_handler = _on_nicegui_shutdown
+        nicegui_app.on_shutdown(shutdown_handler)
+
         serve(
             host,
             title=_window_title(host.document_io.path),
@@ -265,37 +311,22 @@ def run_desktop(options: DesktopOptions) -> int:
             reload=False,
             exit_abruptly=True,
         )
-        clean_exit = True
         return 0
     except Exception:
+        failed = True
         logger.exception("application.failed")
         raise
     finally:
-        if clean_exit and host is not None:
-            documents = host.document_io
-            if (
-                documents is not None
-                and not documents.clear_recovery_checkpoint()
-            ):
-                logger.warning("recovery.cleanup_failed")
-        if options.remove_state_db_on_exit:
-            try:
-                if host is not None:
-                    principal = host.principal(None)
-                    if principal is not None:
-                        host.store_for(principal).invalidate(
-                            "desktop application has closed"
-                        )
-                remove_desktop_state_db(options.state_db)
-            except OSError:
-                logger.warning("database.cleanup_failed", exc_info=True)
-        logger.info("application.stopped")
-        runtime.close()
-        for key, previous in native_environment.items():
-            if previous is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = previous
+        if nicegui_app is not None and shutdown_handler is not None:
+            handlers = getattr(nicegui_app, "_shutdown_handlers", None)
+            if isinstance(handlers, list):
+                nicegui_app._shutdown_handlers = [
+                    handler
+                    for handler in handlers
+                    if handler is not shutdown_handler
+                    and getattr(handler, "__wrapped__", None) is not shutdown_handler
+                ]
+        _cleanup(clear_recovery=not failed)
 
 
 def _window_title(document: Path | None) -> str:
@@ -346,6 +377,9 @@ def _build_runtime(options: DesktopOptions):
             try:
                 documents.restore_recovery(recovery_source)
             except Exception:
+                from rbs.logging import get_logger
+
+                get_logger("desktop").warning("recovery.restore_failed", exc_info=True)
                 continue
             recovered = True
             break

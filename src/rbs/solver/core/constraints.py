@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import RotationKind
 from rbs.solver.core.context import (
     ElectiveMatchingState,
@@ -14,7 +13,12 @@ from rbs.solver.core.groups import (
     add_anchored_rotation_group_constraints,
     add_rotation_group_constraints,
 )
-from rbs.solver.planning import Occurrence, covers, resolve_clinic_block_band
+from rbs.solver.planning import (
+    Occurrence,
+    covers,
+    effective_lock_rotation_id,
+    resolve_clinic_block_band,
+)
 
 
 def add_hard_constraints(context: PlanningContext) -> ElectiveMatchingState:
@@ -197,16 +201,33 @@ def _cover_each_week(context: PlanningContext) -> None:
 
 
 def _capacity(context: PlanningContext) -> None:
+    staffed = {resident.pgy for resident in context.instance.residents}
     for rotation in context.instance.rotations:
         occurrences = context.by_rotation.get(rotation.id, [])
-        if not occurrences:
-            continue
+        staffed_rules = [rule for rule in rotation.pgy_rules if rule.pgy in staffed]
         option = context.instance.electives.option_for(rotation.id)
         blackout_weeks = (
             set(option.blackout_weeks)
             if option is not None and rotation.kind is RotationKind.ELECTIVE
             else set()
         )
+        if not occurrences:
+            for week in context.weeks:
+                if week in blackout_weeks:
+                    continue
+                if rotation.capacity.min_concurrent:
+                    raise ModelBuildError(
+                        f"{rotation.id} total week {week} has no candidates "
+                        f"but min_concurrent={rotation.capacity.min_concurrent}"
+                    )
+                for rule in staffed_rules:
+                    if rule.min_concurrent:
+                        level = context.instance.training_level_label(rule.pgy, compact=True)
+                        raise ModelBuildError(
+                            f"{rotation.id} {level} week {week} has no candidates "
+                            f"but min_concurrent={rule.min_concurrent}"
+                        )
+            continue
         for week in context.weeks:
             literals = [
                 context.placements[occurrence.key, start]
@@ -224,7 +245,7 @@ def _capacity(context: PlanningContext) -> None:
                 label=f"{rotation.id} total",
                 week=week,
             )
-            for rule in rotation.pgy_rules:
+            for rule in staffed_rules:
                 pgy_literals = [
                     context.placements[occurrence.key, start]
                     for occurrence in occurrences
@@ -267,16 +288,8 @@ def _add_capacity_bounds(
 
 
 def _locks(context: PlanningContext) -> None:
-    placeholder_mode = bool(getattr(context.instance, "use_placeholder_electives", False))
     for lock in context.instance.locks:
-        # Placeholder mode replaces every elective slot with the generic
-        # placeholder, so an elective lock pins placeholder weeks instead of
-        # the originally named service.
-        wanted_id = (
-            PLACEHOLDER_ELECTIVE_ID
-            if placeholder_mode and lock.elective
-            else lock.rotation_id
-        )
+        wanted_id = effective_lock_rotation_id(context.instance, lock)
         occurrences = [
             occurrence
             for occurrence in context.by_resident.get(lock.resident_id, [])
@@ -313,13 +326,21 @@ def _locks(context: PlanningContext) -> None:
 
 
 def _symmetry(context: PlanningContext) -> None:
-    groups: dict[tuple[str, str, int], list[Occurrence]] = defaultdict(list)
+    groups: dict[tuple[Any, ...], list[Occurrence]] = defaultdict(list)
     for occurrence in context.occurrences:
         if occurrence.group_id == occurrence.key and occurrence.fixed_start_week is None:
             groups[
-                occurrence.resident_id,
-                occurrence.rotation_id,
-                occurrence.duration_weeks,
+                (
+                    occurrence.resident_id,
+                    occurrence.rotation_id,
+                    occurrence.duration_weeks,
+                    occurrence.elective,
+                    occurrence.elective_fallback,
+                    occurrence.rotation_group_key,
+                    occurrence.rotation_group_instance_id,
+                    occurrence.grouped_with_rotation_ids,
+                    occurrence.elective_blackout_weeks,
+                )
             ].append(occurrence)
     for group in groups.values():
         if len(group) < 2:
@@ -394,6 +415,11 @@ def _sequence(context: PlanningContext) -> None:
             for predecessor_id in occurrence.prerequisite_rotation_ids:
                 predecessors = by_rotation.get(predecessor_id, [])
                 if not predecessors:
+                    if occurrence.group_id != occurrence.key:
+                        # An optional elective candidate missing its prerequisite
+                        # simply cannot be selected.
+                        context.model.Add(this_presence == 0)
+                        break
                     raise ModelBuildError(
                         f"{occurrence.resident_id} {occurrence.rotation_id} requires "
                         f"{predecessor_id!r}, but that rotation is not in this curriculum"

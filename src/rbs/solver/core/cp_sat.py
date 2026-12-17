@@ -65,6 +65,7 @@ class CpSatEngine:
             instance, options=options, reference_schedule=reference_schedule,
             attending_facts=attending_facts, readiness=readiness, started=started,
             deadline=budget.first_attempt_deadline(search_deadline, fallback=automatic),
+            decode_deadline=budget.deadline,
             candidates=candidates,
         )
         if _needs_band_relaxation(instance, options, schedule):
@@ -75,7 +76,9 @@ class CpSatEngine:
             schedule = self._solve_portfolio(
                 instance, options=options, reference_schedule=reference_schedule,
                 attending_facts=attending_facts, readiness=readiness, started=started,
-                deadline=search_deadline, candidates=candidates,
+                deadline=search_deadline,
+                decode_deadline=budget.deadline,
+                candidates=candidates,
             )
             for candidate in candidates or [schedule]:
                 candidate.meta.notes.append(
@@ -102,6 +105,7 @@ class CpSatEngine:
         readiness: ReadinessResult | None = None,
         started: float | None = None,
         deadline: float | None = None,
+        decode_deadline: float | None = None,
         candidates: list[Schedule] | None = None,
     ) -> Schedule:
         """Race a few independent seeds and keep the best schedule.
@@ -133,18 +137,30 @@ class CpSatEngine:
             return empty_schedule(
                 instance, engine=self.name, status=SolverStatus.UNKNOWN,
                 notes=["Solve time was exhausted while preparing the schedule."],
+                diagnostics=[
+                    SolverDiagnostic(
+                        code="time_limit_exceeded",
+                        message="Solve time was exhausted while preparing the schedule.",
+                    )
+                ],
                 wall_time_seconds=time.perf_counter() - started,
             )
         except ModelBuildError as exc:
             return self._model_not_built(instance, exc, started)
 
         attempts, workers = portfolio_plan(options)
+        decode_kwargs = (
+            {"decode_deadline": decode_deadline}
+            if decode_deadline is not None
+            else {}
+        )
         if attempts == 1:
             schedule = self._solve_once(
                 problem,
                 started=started,
                 workers=workers,
                 deadline=deadline,
+                **decode_kwargs,
             )
             if candidates is not None:
                 candidates.append(schedule)
@@ -160,6 +176,7 @@ class CpSatEngine:
                         workers=workers,
                         seed=base + index,
                         deadline=deadline,
+                        **decode_kwargs,
                     ),
                     range(attempts),
                 )
@@ -199,6 +216,7 @@ class CpSatEngine:
         workers: int | None = None,
         seed: int | None = None,
         deadline: float | None = None,
+        decode_deadline: float | None = None,
     ) -> Schedule:
         from ortools.sat.python import cp_model
 
@@ -208,25 +226,36 @@ class CpSatEngine:
 
         if deadline is None:
             deadline = started + options.time_limit_seconds
+        effective_decode_deadline = decode_deadline if decode_deadline is not None else deadline
+        search_deadline = deadline
+        if effective_decode_deadline <= search_deadline:
+            # Reserve a small slice of the budget for post-search staffing
+            # polish and unequal-weight seating repair so search exhaustion
+            # does not systematically starve decode_solution().
+            polish_margin = min(1.0, options.time_limit_seconds * 0.05)
+            if search_deadline - time.perf_counter() > polish_margin * 2:
+                search_deadline = effective_decode_deadline - polish_margin
         worker_count = max(1, workers if workers is not None else options.num_workers)
         chosen_seed = seed if seed is not None else options.random_seed
         best_solver = None
         honored_locks, lock_barriers = _reference_lock_state(problem)
 
-        final_objective = (
-            (problem.clinic.quality_bound + 1) * problem.clinic.stability_cost
-            + problem.clinic.quality_cost
-        )
+        has_stability = problem.clinic.stability_comparisons > 0
+        has_quality = problem.clinic.quality_bound > 0
+        stability_achieved: int | None = None
+        stability_proven = not has_stability
 
-        def new_solver(*, final_phase: bool):
-            remaining = deadline - time.perf_counter()
+        def new_solver(*, final_phase: bool, time_cap: float | None = None):
+            remaining = search_deadline - time.perf_counter()
             if remaining <= 0:
                 raise BudgetExpired("search time exhausted")
+            if time_cap is not None:
+                remaining = min(remaining, time_cap)
             phase_solver = cp_model.CpSolver()
             phase_solver.parameters.max_time_in_seconds = remaining
             phase_solver.parameters.num_search_workers = worker_count
-            # Matching tiers are exact lexicographic phases. The configured
-            # relative gap is meaningful only for the final clinic objective.
+            # Matching and stability tiers are exact lexicographic phases. The
+            # configured relative gap applies only to the clinic quality phase.
             if final_phase and options.relative_gap is not None:
                 phase_solver.parameters.relative_gap_limit = options.relative_gap
             if chosen_seed is not None:
@@ -239,22 +268,35 @@ class CpSatEngine:
             *,
             final_phase: bool,
         ) -> Schedule:
-            objective = (
-                float(phase_solver.Value(final_objective))
-                if problem.clinic.has_objective
-                else None
-            )
+            if problem.clinic.has_objective:
+                stability_value = _eval_expr(phase_solver, problem.clinic.stability_cost)
+                quality_value = _eval_expr(phase_solver, problem.clinic.quality_cost)
+                # Combine lexicographic tiers in arbitrary-precision Python ints
+                # for portfolio ranking without imposing Big-M distortion or
+                # int64 overflow risk inside CP-SAT.
+                objective: float | None = float(
+                    (problem.clinic.quality_bound + 1) * stability_value + quality_value
+                )
+            else:
+                objective = None
+            best_bound: float | None = None
+            if final_phase and problem.clinic.has_objective:
+                if has_quality:
+                    if stability_proven:
+                        pinned_stability = stability_achieved or 0
+                        best_bound = float(
+                            (problem.clinic.quality_bound + 1) * pinned_stability
+                            + phase_solver.BestObjectiveBound()
+                        )
+                else:
+                    best_bound = float(phase_solver.BestObjectiveBound())
             schedule = decode_solution(
                 problem,
                 phase_solver,
                 status,
                 solver_objective=objective,
-                solver_best_bound=(
-                    float(phase_solver.BestObjectiveBound())
-                    if final_phase and problem.clinic.has_objective
-                    else None
-                ),
-                deadline=deadline,
+                solver_best_bound=best_bound,
+                deadline=effective_decode_deadline,
             )
             for key in sorted(
                 honored_locks,
@@ -280,11 +322,20 @@ class CpSatEngine:
         def no_solution(phase_solver, result) -> Schedule:
             solver_status = _status(result, cp_model)
             notes = [f"CP-SAT returned {phase_solver.StatusName(result)}"]
+            diagnostics: list[SolverDiagnostic] = []
             if solver_status is SolverStatus.UNKNOWN:
                 notes.append(
                     f"no feasible schedule within {options.time_limit_seconds:g}s"
                 )
-            diagnostics: list[SolverDiagnostic] = []
+                diagnostics.append(
+                    SolverDiagnostic(
+                        code="time_limit_exceeded",
+                        message=(
+                            f"No feasible schedule was found within "
+                            f"{options.time_limit_seconds:g}s."
+                        ),
+                    )
+                )
             if solver_status is SolverStatus.INFEASIBLE and lock_barriers:
                 diagnostics.append(
                     reference_lock_conflict_diagnostic(
@@ -320,7 +371,7 @@ class CpSatEngine:
 
         try:
             for _label, expression, maximize, theoretical_best in matching_phases:
-                if best_solver is not None and time.perf_counter() >= deadline:
+                if best_solver is not None and time.perf_counter() >= search_deadline:
                     return finish(best_solver, SolverStatus.FEASIBLE, final_phase=False)
                 if maximize:
                     problem.context.model.Maximize(expression)
@@ -350,22 +401,84 @@ class CpSatEngine:
                         final_phase=False,
                     )
                 problem.context.model.Add(expression == achieved)
+                _hint_from_solver(problem, phase_solver)
 
-            if best_solver is not None and time.perf_counter() >= deadline:
+            if has_stability:
+                if best_solver is not None and time.perf_counter() >= search_deadline:
+                    return finish(best_solver, SolverStatus.FEASIBLE, final_phase=False)
+                problem.context.model.Minimize(problem.clinic.stability_cost)
+                remaining_for_stability = search_deadline - time.perf_counter()
+                stability_cap = (
+                    remaining_for_stability * 0.6
+                    if has_quality and remaining_for_stability > 0
+                    else None
+                )
+                stability_solver = new_solver(final_phase=False, time_cap=stability_cap)
+                result = stability_solver.Solve(problem.context.model)
+                phase_status = _status(result, cp_model)
+                if phase_status not in {SolverStatus.OPTIMAL, SolverStatus.FEASIBLE}:
+                    if best_solver is not None:
+                        return finish(
+                            best_solver,
+                            SolverStatus.FEASIBLE,
+                            final_phase=False,
+                        )
+                    return no_solution(stability_solver, result)
+                best_solver = stability_solver
+                stability_achieved = int(round(stability_solver.ObjectiveValue()))
+                stability_proven = (
+                    phase_status is SolverStatus.OPTIMAL or stability_achieved == 0
+                )
+                if not has_quality:
+                    return finish(
+                        stability_solver,
+                        SolverStatus.OPTIMAL if stability_proven else SolverStatus.FEASIBLE,
+                        final_phase=True,
+                    )
+                if stability_proven:
+                    problem.context.model.Add(
+                        problem.clinic.stability_cost == stability_achieved
+                    )
+                else:
+                    problem.context.model.Add(
+                        problem.clinic.stability_cost <= stability_achieved
+                    )
+                _hint_from_solver(problem, stability_solver)
+
+            if not has_quality and best_solver is not None:
+                return finish(best_solver, SolverStatus.OPTIMAL, final_phase=True)
+
+            if best_solver is not None and time.perf_counter() >= search_deadline:
                 return finish(best_solver, SolverStatus.FEASIBLE, final_phase=False)
-            problem.context.model.Minimize(final_objective)
-            final_solver = new_solver(final_phase=True)
+            if has_quality:
+                problem.context.model.Minimize(problem.clinic.quality_cost)
+            else:
+                problem.context.model.Minimize(0)
+            final_solver = new_solver(final_phase=has_quality)
             result = final_solver.Solve(problem.context.model)
         except (KeyboardInterrupt, BudgetExpired) as exc:
             if best_solver is not None:
                 return finish(best_solver, SolverStatus.FEASIBLE, final_phase=False)
+            timed_out = isinstance(exc, BudgetExpired)
+            note = (
+                "Solve time was exhausted before a complete schedule was found."
+                if timed_out
+                else "solve interrupted"
+            )
             return empty_schedule(
                 instance,
                 engine=self.name,
                 status=SolverStatus.UNKNOWN,
-                notes=[
-                    "Solve time was exhausted before a complete schedule was found."
-                    if isinstance(exc, BudgetExpired) else "solve interrupted"
+                notes=[note],
+                diagnostics=[
+                    SolverDiagnostic(
+                        code="time_limit_exceeded" if timed_out else "solve_interrupted",
+                        message=(
+                            "Solve time was exhausted before a complete schedule was found."
+                            if timed_out
+                            else "The solve was interrupted before a complete schedule was found."
+                        ),
+                    )
                 ],
                 wall_time_seconds=time.perf_counter() - started,
             )
@@ -375,7 +488,12 @@ class CpSatEngine:
             if best_solver is not None:
                 return finish(best_solver, SolverStatus.FEASIBLE, final_phase=False)
             return no_solution(final_solver, result)
-        return finish(final_solver, solver_status, final_phase=True)
+        effective_final_status = (
+            solver_status
+            if stability_proven
+            else SolverStatus.FEASIBLE
+        )
+        return finish(final_solver, effective_final_status, final_phase=True)
 
 
 def _complete_candidates(
@@ -736,11 +854,33 @@ def get_cp_sat_engine() -> SchedulerEngine:
     return CpSatEngine()
 
 
+def _eval_expr(solver, expression) -> int:
+    if isinstance(expression, int):
+        return expression
+    return int(solver.Value(expression))
+
+
+def _hint_from_solver(problem: CompiledProblem, phase_solver) -> None:
+    """Warm-start the next lexicographic phase from the current incumbent."""
+    model = problem.context.model
+    model.ClearHints()
+    for literal in problem.context.placements.values():
+        model.AddHint(literal, int(phase_solver.Value(literal)))
+    for decision in problem.clinic.decisions.values():
+        for literal in decision.selected:
+            model.AddHint(literal, int(phase_solver.Value(literal)))
+    envelope = getattr(problem.context, "attending_envelope", None)
+    if envelope is not None:
+        for variable in envelope.generated.values():
+            model.AddHint(variable, int(phase_solver.Value(variable)))
+
+
 def _status(result, cp_model) -> SolverStatus:
+    if result == cp_model.MODEL_INVALID:
+        raise RuntimeError("CP-SAT rejected the block model as invalid")
     return {
         cp_model.OPTIMAL: SolverStatus.OPTIMAL,
         cp_model.FEASIBLE: SolverStatus.FEASIBLE,
         cp_model.INFEASIBLE: SolverStatus.INFEASIBLE,
         cp_model.UNKNOWN: SolverStatus.UNKNOWN,
-        cp_model.MODEL_INVALID: SolverStatus.UNKNOWN,
     }.get(result, SolverStatus.UNKNOWN)

@@ -412,7 +412,8 @@ def _session_cell(
         if needed:
             config = policy.site(clinic_site)
             attending_parts.append(
-                f'<font color="{config.color}"><b>{needed} {escape(config.name)}</b></font>'
+                f'<font color="{config.color}"><b>{needed} '
+                f"{_paragraph_text(config.name)}</b></font>"
             )
     resident_lines = []
     for person in people:
@@ -425,8 +426,8 @@ def _session_cell(
             clinic_name = person.site_name or site_config.name
             color = person.site_color or site_config.color
         resident_lines.append(
-            f'<font color="{color}"><b>{escape(clinic_name)}:</b></font> '
-            f"{escape(person.display_label())}"
+            f'<font color="{color}"><b>{_paragraph_text(clinic_name)}:</b></font> '
+            f"{_paragraph_text(person.display_label())}"
         )
     rows = []
     if closure_label:
@@ -434,7 +435,7 @@ def _session_cell(
     if special_events and instance is not None:
         event_markup = "<br/>".join(
             f'<font color="{SPECIAL_EVENT_COLOR}"><b>EVENT:</b></font> '
-            + escape(_special_event_label(instance, event))
+            + _paragraph_text(_special_event_label(instance, event))
             for event in special_events
         )
         rows.append([Paragraph(event_markup, styles["special_event"])])
@@ -465,7 +466,7 @@ def _legend_markup(policy: ClinicPolicy, site: str | None) -> str:
     parts = ["<b>KEY</b>"]
     for item in sites:
         config = policy.site(item)
-        parts.append(f'<font color="{config.color}"><b>{escape(config.name)}</b></font>')
+        parts.append(f'<font color="{config.color}"><b>{_paragraph_text(config.name)}</b></font>')
     if site is None:
         parts.append(f'<font color="{ADMIN_COLOR}"><b>Admin</b></font>')
     parts.append(f'<font color="{SPECIAL_EVENT_COLOR}"><b>EVENT</b></font> Special event')
@@ -630,12 +631,15 @@ def _date_range_label(start: date, end: date) -> str:
     return f"{start:%b} {start.day}, {start.year} - {end:%b} {end.day}, {end.year}"
 
 
-def _paragraph_text(value: object) -> str:
+def _pdf_safe_text(value: object) -> str:
     text = str(value or "-")
     for dash in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"):
         text = text.replace(dash, "-")
-    text = text.replace("\u00b7", "-")
-    return escape(text).replace("\n", "<br/>")
+    return text.replace("\u00b7", "-")
+
+
+def _paragraph_text(value: object) -> str:
+    return escape(_pdf_safe_text(value)).replace("\n", "<br/>")
 
 
 def _page_footer(
@@ -649,6 +653,10 @@ def _page_footer(
     canvas.setFont(PRINT_FONT_REGULAR, PRINT_CAPTION_SIZE)
     canvas.setFillColor(NEUTRAL)
     calendar_name = "attending" if view == "attendings" else "clinic"
-    canvas.drawString(0.35 * inch, 0.13 * inch, f"RBS {calendar_name} calendar | {site_name}")
+    canvas.drawString(
+        0.35 * inch,
+        0.13 * inch,
+        f"RBS {calendar_name} calendar | {_pdf_safe_text(site_name)}",
+    )
     canvas.drawRightString(page_width - 0.35 * inch, 0.13 * inch, f"Page {document.page}")
     canvas.restoreState()

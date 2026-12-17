@@ -8,6 +8,7 @@ from rbs.models.enums import RotationKind, SolverStatus
 from rbs.models.instance import SolverProblem
 from rbs.models.rotation import RotationBlockConfig
 from rbs.models.schedule import Schedule
+from rbs.solver.planning import effective_lock_rotation_id
 
 
 def _successful_schedule(schedule: Schedule) -> bool:
@@ -50,10 +51,28 @@ def _validate_locks(
     if not successful:
         return
     for lock in instance.locks:
+        expected_rotation_id = effective_lock_rotation_id(instance, lock)
+        expected_key = (expected_rotation_id, lock.elective)
+        if lock.exact_block:
+            actual = schedule.assignment_for(lock.resident_id, lock.weeks[0])
+            actual_key = (actual.rotation_id, actual.elective) if actual is not None else None
+            if actual is None or actual_key != expected_key or actual.weeks != lock.weeks:
+                actual_label = (
+                    None
+                    if actual is None
+                    else f"{actual.rotation_id}{' (Elec)' if actual.elective else ''} "
+                    f"weeks {actual.weeks[0]}-{actual.weeks[-1]}"
+                )
+                errors.append(
+                    f"exact block lock mismatch: {lock.resident_id} weeks "
+                    f"{lock.weeks[0]}-{lock.weeks[-1]} expected "
+                    f"{expected_rotation_id}{' (Elec)' if lock.elective else ''}, "
+                    f"got {actual_label}"
+                )
+            continue
         for week in lock.weeks:
             actual = schedule.assignment_for(lock.resident_id, week)
             actual_key = (actual.rotation_id, actual.elective) if actual is not None else None
-            expected_key = (lock.rotation_id, lock.elective)
             if actual_key == expected_key:
                 continue
             actual_label = (
@@ -63,7 +82,7 @@ def _validate_locks(
             )
             errors.append(
                 f"lock mismatch: {lock.resident_id} week {week} expected "
-                f"{lock.rotation_id}{' (Elec)' if lock.elective else ''}, "
+                f"{expected_rotation_id}{' (Elec)' if lock.elective else ''}, "
                 f"got {actual_label}"
             )
 
@@ -104,7 +123,9 @@ def _validate_rotation_capacities(
     successful: bool,
     errors: list[str],
 ) -> None:
+    staffed = {resident.pgy for resident in instance.residents}
     for rotation in instance.rotations:
+        staffed_rules = [rule for rule in rotation.pgy_rules if rule.pgy in staffed]
         option = instance.electives.option_for(rotation.id)
         blackout_weeks = (
             set(option.blackout_weeks)
@@ -120,7 +141,7 @@ def _validate_rotation_capacities(
                 successful and week not in blackout_weeks,
                 errors,
             )
-            for rule in rotation.pgy_rules:
+            for rule in staffed_rules:
                 pgy_count = sum(
                     instance.residents_by_id[resident_id].pgy == rule.pgy for resident_id in present
                 )

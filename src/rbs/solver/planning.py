@@ -6,8 +6,23 @@ from dataclasses import dataclass
 from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import RotationKind
 from rbs.models.instance import Calendar, SolverConfig, SolverProblem
+from rbs.models.locks import LockedPlacement
 from rbs.models.resident import Resident
 from rbs.models.rotation import Rotation
+
+
+def effective_lock_rotation_id(
+    instance: SolverProblem,
+    lock: LockedPlacement,
+) -> str:
+    """Rotation ID enforced by ``lock`` under the current elective mode.
+
+    Placeholder mode replaces every elective block with the generic placeholder,
+    so an elective lock pins placeholder weeks instead of the named service.
+    """
+    if getattr(instance, "use_placeholder_electives", False) and lock.elective:
+        return PLACEHOLDER_ELECTIVE_ID
+    return lock.rotation_id
 
 
 @dataclass(frozen=True)
@@ -112,15 +127,14 @@ def expand_occurrences(
             if waiver.resident_id == resident.id:
                 waived[waiver.rotation_id, waiver.duration_weeks] += 1
         for block in curriculum.blocks:
-            replacement_count = replacements.get(
-                (block.rotation_id, block.duration_weeks),
-                0,
-            )
-            waived_count = waived.get(
-                (block.rotation_id, block.duration_weeks),
-                0,
-            )
-            for _ in range(block.count - replacement_count - waived_count):
+            block_key = (block.rotation_id, block.duration_weeks)
+            used_rep = min(block.count, replacements.get(block_key, 0))
+            if used_rep:
+                replacements[block_key] -= used_rep
+            used_waived = min(block.count - used_rep, waived.get(block_key, 0))
+            if used_waived:
+                waived[block_key] -= used_waived
+            for _ in range(block.count - used_rep - used_waived):
                 index = seen[(block.rotation_id, block.duration_weeks)]
                 seen[(block.rotation_id, block.duration_weeks)] = index + 1
                 base_key = f"{resident.id}:{block.rotation_id}:{block.duration_weeks}:{index}"
@@ -202,25 +216,41 @@ def expand_occurrences(
                         )
                     )
         for index, override in enumerate(resident_overrides):
-            rule = rotations[override.rotation_id].pgy_rule(resident.pgy)
+            placeholder_override = (
+                getattr(instance, "use_placeholder_electives", False)
+                and override.elective
+            )
+            target_rotation_id = (
+                PLACEHOLDER_ELECTIVE_ID if placeholder_override else override.rotation_id
+            )
+            target_rotation = (
+                instance.rotation(PLACEHOLDER_ELECTIVE_ID)
+                if placeholder_override
+                else rotations[override.rotation_id]
+            )
+            rule = target_rotation.pgy_rule(resident.pgy)
             elective_option = (
                 instance.electives.option_for(override.rotation_id)
-                if override.elective
+                if override.elective and not placeholder_override
                 else None
             )
             override_group = (
                 instance.rotation_group_for(resident.pgy, override.rotation_id)
-                if override.group_instance_id is not None
+                if override.group_instance_id is not None and not placeholder_override
                 else None
             )
             if override_group is not None and override_group.anchor_rotation_id is not None:
                 override_group = None
-            anchored_group = instance.anchored_rotation_group_for(
-                resident.pgy,
-                override.rotation_id,
+            anchored_group = (
+                None
+                if placeholder_override
+                else instance.anchored_rotation_group_for(
+                    resident.pgy,
+                    override.rotation_id,
+                )
             )
             key = (
-                f"{resident.id}:resident-override:{override.rotation_id}:"
+                f"{resident.id}:resident-override:{target_rotation_id}:"
                 f"{override.duration_weeks}:{index}"
             )
             occurrences.append(
@@ -228,7 +258,7 @@ def expand_occurrences(
                     key=key,
                     resident_id=resident.id,
                     pgy=resident.pgy,
-                    rotation_id=override.rotation_id,
+                    rotation_id=target_rotation_id,
                     duration_weeks=override.duration_weeks,
                     group_id=key,
                     elective=override.elective,
@@ -249,14 +279,14 @@ def expand_occurrences(
                     ),
                     rotation_group_instance_id=(
                         f"{resident.id}:override-group:{override.group_instance_id}"
-                        if override.group_instance_id is not None
+                        if override.group_instance_id is not None and not placeholder_override
                         else None
                     ),
                     grouped_with_rotation_ids=(
                         tuple(
                             rotation_id
                             for rotation_id in anchored_group.rotation_ids
-                            if rotation_id != override.rotation_id
+                            if rotation_id != target_rotation_id
                         )
                         if anchored_group is not None
                         else ()

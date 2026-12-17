@@ -572,12 +572,12 @@ class SolverProblem(SolverIntegrityMixin, ElectiveQueriesMixin, SolverCase):
 
         self._check_special_rotations(resident_ids, first_day, last_day)
 
-        self._check_locks(known)
         self._check_manual_clinic_blocks(known)
         self._check_resident_rotation_overrides(known)
         self._check_resident_rotation_override_groups()
         self._check_resident_rotation_waivers(known)
         self._check_resident_replacement_inventory()
+        self._check_locks(known)
         return self
 
     @model_validator(mode="after")

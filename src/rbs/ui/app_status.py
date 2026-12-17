@@ -16,6 +16,7 @@ from rbs.ui.app_documents import (
 from rbs.ui.session import WorkspaceSession
 from rbs.ui.solve_details import refresh_solve_details_button
 from rbs.ui.workspaces import file_handle
+from rbs.ui.workspaces.close import save_target_props
 from rbs.ui.workspaces.status import (
     PILL_ALERT,
     PILL_MUTED,
@@ -65,27 +66,50 @@ def solve_summary(
 def _solve_chip(session: WorkspaceSession, workspace: Workspace) -> None:
     from nicegui import ui
 
-    readiness = session_readiness(session, workspace)
-    summary = solve_summary(workspace, readiness)
-    if summary is None:
-        session.solve_chip = None
-        return
-    label, tone = summary
-    session.solve_chip = (
-        ui.badge(label, color=None)
-        .classes(f"{pill_classes(tone)} shrink-0")
-        .tooltip(_workspace_status(workspace, readiness))
-    )
+    session.solve_chip = ui.badge(color=None)
+    with session.solve_chip:
+        session.solve_chip_tooltip = ui.tooltip("")
+    _refresh_solve_chip(session, workspace)
 
 
 def _download_chip(session: WorkspaceSession, workspace: Workspace) -> None:
     from nicegui import ui
 
     session.download_chip = ui.badge(color=None)
+    with session.download_chip:
+        session.download_chip_tooltip = ui.tooltip("")
     _refresh_download_chip(session, workspace)
-    documents = _document_io(session)
-    if documents is not None and documents.path is not None:
-        session.download_chip.tooltip(str(documents.path))
+
+
+def _refresh_solve_chip(
+    session: WorkspaceSession, workspace: Workspace | None = None,
+) -> None:
+    workspace = workspace if workspace is not None else session.workspace()
+    if workspace is None or session.solve_chip is None:
+        return
+    readiness = session_readiness(session, workspace)
+    summary = solve_summary(workspace, readiness)
+    tooltip_text = _workspace_status(workspace, readiness)
+    if session.solve_chip_tooltip is not None:
+        session.solve_chip_tooltip.set_text(tooltip_text)
+    if summary is None:
+        session.solve_chip.set_visibility(False)
+        return
+    label, tone = summary
+    session.solve_chip.set_visibility(True)
+    session.solve_chip.text = label
+    session.solve_chip.classes(replace=f"{pill_classes(tone)} shrink-0")
+
+
+def _refresh_save_controls(session: WorkspaceSession, workspace: Workspace) -> None:
+    if session.save_button is not None:
+        session.save_button.props(save_target_props(workspace, force_picker=False))
+        if workspace.is_sample:
+            session.save_button.props("disable")
+        else:
+            session.save_button.props(remove="disable")
+    if session.save_as_item is not None:
+        session.save_as_item.props(save_target_props(workspace, force_picker=True))
 
 
 def _refresh_status_chips(session: WorkspaceSession) -> None:
@@ -94,17 +118,9 @@ def _refresh_status_chips(session: WorkspaceSession) -> None:
     if workspace is None:
         return
     _refresh_download_chip(session, workspace)
+    _refresh_save_controls(session, workspace)
     refresh_solve_details_button(session)
-    if session.solve_chip is None:
-        return
-    summary = solve_summary(workspace, session_readiness(session, workspace))
-    if summary is None:
-        session.solve_chip.set_visibility(False)
-        return
-    label, tone = summary
-    session.solve_chip.set_visibility(True)
-    session.solve_chip.text = label
-    session.solve_chip.classes(replace=f"{pill_classes(tone)} shrink-0")
+    _refresh_solve_chip(session, workspace)
 
 
 def _refresh_download_chip(
@@ -136,6 +152,14 @@ def _refresh_download_chip(
         replace=f"{pill_classes(tone)} shrink-0" + ("" if show_chip else " hidden")
     )
     session.download_chip.set_visibility(show_chip)
+    if session.download_chip_tooltip is not None:
+        path_text = (
+            str(documents.path)
+            if documents is not None and documents.path is not None
+            else ""
+        )
+        session.download_chip_tooltip.set_text(path_text)
+        session.download_chip_tooltip.set_visibility(bool(path_text))
     file_handle.set_unsaved(
         ui,
         _should_warn_before_leave(session, workspace, file_is_out_of_date),

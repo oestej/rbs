@@ -393,6 +393,7 @@ def _materialize_week_entries(
     state.pinned_to_managed = defaultdict(list)
     state.flexible_share = defaultdict(list)
     state.locked_to_managed = defaultdict(int)
+    seen_locked_managed: set[tuple[str, object, object, str]] = set()
     state.site_demands = defaultdict(list)
 
     for (resident_id, weekday, session, domain), members in grouped.items():
@@ -420,7 +421,10 @@ def _materialize_week_entries(
             locked_site = None
         site = pinned if pinned is not None else locked_site
         if not on_vacation and pinned is None and locked_site in managed:
-            state.locked_to_managed[weekday, session, locked_site] += points
+            locked_key = (resident_id, weekday, session, locked_site)
+            if locked_key not in seen_locked_managed:
+                seen_locked_managed.add(locked_key)
+                state.locked_to_managed[weekday, session, locked_site] += points
         for literal in literals:
             if not on_vacation:
                 state.site_demands[weekday, session].append(

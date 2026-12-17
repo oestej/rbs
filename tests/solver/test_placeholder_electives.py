@@ -141,3 +141,80 @@ def test_placeholder_mode_needs_no_clinic_fallback() -> None:
     assert _missing_elective_fallbacks(broken, staffed)
     enabled = broken.model_copy(update={"use_placeholder_electives": True})
     assert _missing_elective_fallbacks(enabled, staffed) == []
+
+
+def test_placeholder_mode_with_elective_lock_compiles_and_validates() -> None:
+    from ortools.sat.python import cp_model
+
+    from rbs.models.enums import SolverEngineName, SolverStatus
+    from rbs.models.locks import LockedPlacement
+    from rbs.models.schedule import Schedule, ScheduleMeta
+    from rbs.solver.core.compile import compile_problem
+    from rbs.solver.validation_coverage import _validate_locks
+
+    instance = _instance()
+    resident_id = instance.residents[0].id
+    locked = instance.revised(
+        use_placeholder_electives=True,
+        locks=[
+            LockedPlacement(
+                resident_id=resident_id,
+                rotation_id="test_elective",
+                elective=True,
+                weeks=[1, 2],
+                exact_block=True,
+            )
+        ],
+    )
+    compiled = compile_problem(locked, locked.solver, cp_model)
+    assert compiled.context.occurrences
+
+    placeholder_assignment = Assignment(
+        resident_id=resident_id,
+        rotation_id=PLACEHOLDER_ELECTIVE_ID,
+        kind=locked.rotation(PLACEHOLDER_ELECTIVE_ID).kind,
+        elective=True,
+        start_week=1,
+        end_week=2,
+        weeks=[1, 2],
+        block_start_week=1,
+        block_duration_weeks=2,
+        locked_weeks=[1, 2],
+    )
+    schedule = Schedule(
+        meta=ScheduleMeta(
+            academic_year=locked.academic_year,
+            engine=SolverEngineName.CP_SAT,
+            status=SolverStatus.OPTIMAL,
+            solver_status=SolverStatus.OPTIMAL,
+        ),
+        assignments=[placeholder_assignment],
+    )
+    errors: list[str] = []
+    _validate_locks(locked, schedule, True, errors)
+    assert errors == []
+
+    # An exact_block lock must reject two split 1-week blocks covering the same weeks.
+    split_schedule = schedule.revised(
+        assignments=[
+            placeholder_assignment.revised(
+                start_week=1,
+                end_week=1,
+                weeks=[1],
+                block_start_week=1,
+                block_duration_weeks=1,
+                locked_weeks=[1],
+            ),
+            placeholder_assignment.revised(
+                start_week=2,
+                end_week=2,
+                weeks=[2],
+                block_start_week=2,
+                block_duration_weeks=1,
+                locked_weeks=[2],
+            ),
+        ]
+    )
+    split_errors: list[str] = []
+    _validate_locks(locked, split_schedule, True, split_errors)
+    assert any("exact block lock mismatch" in err for err in split_errors)

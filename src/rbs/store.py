@@ -10,8 +10,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from rbs.catalog import bootstrap_catalog, current_sample_instance
+from rbs.emit import dumps
 from rbs.logging import get_logger
 from rbs.models.attending_eligibility import migrate_eligibility
+from rbs.models.instance import SchedulerInput
 from rbs.models.workspace import (
     DeskFullError,
     Workspace,
@@ -153,38 +155,36 @@ class Store(StoreCatalogMixin, StoreWorkspaceMixin, StoreExchangeMixin):
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         self._begin_use()
+        changed = False
         try:
             conn = sqlite3.connect(self.path, timeout=30.0)
-            conn.row_factory = sqlite3.Row
-            # workspaces.catalog_id is a declared foreign key; SQLite ignores it unless
-            # enforcement is switched on per connection.
-            conn.execute("PRAGMA foreign_keys = ON")
-            # One user can have several tabs open against the same database, and a
-            # solve can hold a write open for a while.
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA busy_timeout = 30000")
-            initial_changes = conn.total_changes
-            changed = False
             try:
-                yield conn
-            except Exception:
-                conn.rollback()
-                raise
-            else:
-                conn.commit()
-                changed = conn.total_changes > initial_changes
+                conn.row_factory = sqlite3.Row
+                # workspaces.catalog_id is a declared foreign key; SQLite ignores it unless
+                # enforcement is switched on per connection.
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA busy_timeout = 30000")
+                initial_changes = conn.total_changes
+                try:
+                    yield conn
+                except Exception:
+                    conn.rollback()
+                    raise
+                else:
+                    conn.commit()
+                    changed = conn.total_changes > initial_changes
             finally:
                 conn.close()
-            if changed:
-                with self._listener_lock:
-                    listeners = tuple(self._commit_listeners)
-                for listener in listeners:
-                    try:
-                        listener()
-                    except Exception:
-                        logger.exception("database.commit_listener_failed")
         finally:
             self._end_use()
+        if changed:
+            with self._listener_lock:
+                listeners = tuple(self._commit_listeners)
+            for listener in listeners:
+                try:
+                    listener()
+                except Exception:
+                    logger.exception("database.commit_listener_failed")
 
     def init(self) -> None:
         """Create current-schema tables and seed the bundled catalog.
@@ -193,6 +193,9 @@ class Store(StoreCatalogMixin, StoreWorkspaceMixin, StoreExchangeMixin):
         own catalog, without changing document revisions or user work.
         """
         with self.connect() as conn:
+            # One user can have several tabs open against the same database, and a
+            # solve can hold a write open for a while.
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
             conn.execute("BEGIN IMMEDIATE")
             for row in conn.execute(
@@ -215,15 +218,57 @@ class Store(StoreCatalogMixin, StoreWorkspaceMixin, StoreExchangeMixin):
 
     def ensure_sample(self) -> Workspace:
         self.init()
-        existing = self.list()
-        if existing:
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM workspaces ORDER BY updated_at DESC, id DESC LIMIT 1"
+            ).fetchone()
+        if existing is not None:
             current = self.current()
-            return current if current is not None else self.get(existing[0].id)
+            return current if current is not None else self.get(int(existing["id"]))
+
         instance = current_sample_instance()
-        workspace = self.create(
-            f"Sample {instance.academic_year}",
-            instance,
-            is_sample=True,
-        )
-        self.set_current(workspace.id)
-        return workspace
+        instance = SchedulerInput.model_validate(instance.model_dump(mode="json"))
+        name = f"Sample {instance.academic_year}"
+        now = now_iso()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id FROM workspaces ORDER BY updated_at DESC, id DESC LIMIT 1"
+            ).fetchone()
+            if existing is not None:
+                existing_id = int(existing["id"])
+                current_row = conn.execute(
+                    "SELECT value FROM app_meta WHERE key = ?", (CURRENT_KEY,)
+                ).fetchone()
+                workspace_id = int(current_row["value"]) if current_row is not None else existing_id
+            else:
+                self._guard_capacity(conn=conn)
+                catalog_id = self._put_catalog(
+                    conn,
+                    f"{name} constraints",
+                    instance.constraint_catalog(),
+                    managed=True,
+                )
+                cursor = conn.execute(
+                    """
+                    INSERT INTO workspaces
+                        (name, academic_year, catalog_id, instance_json, schedule_json,
+                         instance_revision, workspace_revision, schedule_revision,
+                         created_at, updated_at, is_sample)
+                    VALUES (?, ?, ?, ?, NULL, 1, 1, NULL, ?, ?, 1)
+                    """,
+                    (
+                        name,
+                        instance.academic_year,
+                        catalog_id,
+                        dumps(instance.scheduling_case()),
+                        now,
+                        now,
+                    ),
+                )
+                workspace_id = int(cursor.lastrowid)
+                self._set_current_in_tx(conn, workspace_id)
+        try:
+            return self.get(workspace_id)
+        except KeyError:
+            return self.get(existing_id)

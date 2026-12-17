@@ -29,33 +29,74 @@ CLOSE_SUMMARY = {
 }
 
 
+def save_target_url(workspace: Workspace, *, force_picker: bool = False) -> str:
+    return (
+        WORKSPACE_DOWNLOAD_ROUTE.format(workspace_id=workspace.id)
+        + f"?revision={workspace.workspace_revision}"
+        + ("&save_as=true" if force_picker else "")
+    )
+
+
+def save_target_props(workspace: Workspace, *, force_picker: bool = False) -> str:
+    """HTML data attributes keeping a mounted Save button pinned to live revisions."""
+    url = save_target_url(workspace, force_picker=force_picker)
+    filename = workspace_filename(workspace.name, workspace.academic_year)
+    return (
+        f'data-rbs-save-url="{url}" '
+        f'data-rbs-save-filename="{filename}" '
+        f'data-rbs-save-revision="{workspace.workspace_revision}"'
+    )
+
+
+def _parse_save_event(raw) -> tuple[str, int | None]:
+    if isinstance(raw, list) and len(raw) == 1:
+        raw = raw[0]
+    if isinstance(raw, dict):
+        outcome = str(raw.get("outcome") or "")
+        revision = raw.get("revision")
+        return outcome, int(revision) if isinstance(revision, int) else None
+    outcome = str(raw if isinstance(raw, str) else (raw or [""])[0])
+    return outcome, None
+
+
 def save_binding(
     session: WorkspaceSession,
     workspace: Workspace,
     *,
     force_picker: bool = False,
     on_saved=None,
+    live: bool = False,
 ):
     """Build browser and server handlers for a revision-pinned workspace save."""
-    url = (
-        WORKSPACE_DOWNLOAD_ROUTE.format(workspace_id=workspace.id)
-        + f"?revision={workspace.workspace_revision}"
-        + ("&save_as=true" if force_picker else "")
-    )
+    url = save_target_url(workspace, force_picker=force_picker)
     filename = workspace_filename(workspace.name, workspace.academic_year)
     key = handle_key(session.principal.subject, workspace.id)
+    workspace_id = workspace.id
 
     def record(event) -> None:
         from nicegui import ui
 
-        raw = event.args
-        outcome = str(raw if isinstance(raw, str) else (raw or [""])[0])
+        outcome, saved_revision = _parse_save_event(event.args)
         message, level = describe_outcome(outcome)
         save_is_current = saved_successfully(outcome)
+        was_sample = workspace.is_sample
         if save_is_current:
             try:
+                if saved_revision is not None:
+                    current = session.store.get(workspace_id)
+                    was_sample = current.is_sample
+                    if current.workspace_revision != saved_revision:
+                        raise WorkspaceConflictError(
+                            "workspace changed while its file was being saved"
+                        )
+                    target = current
+                elif live:
+                    target = session.store.get(workspace_id)
+                    was_sample = target.is_sample
+                else:
+                    target = workspace
                 WorkspaceController(session.store).mark_exported(
-                    workspace,
+                    target,
                     clear_sample=force_picker,
                 )
             except KeyError:
@@ -67,9 +108,18 @@ def save_binding(
             session.touch()
         ui.notify(message, type=level, multi_line=level == "negative")
         if save_is_current and on_saved is not None:
-            on_saved()
+            if callable(on_saved):
+                on_saved()
+        elif save_is_current and force_picker and was_sample and live:
+            session.rebuild()
 
-    return record, save_js_handler(url, filename, key, force_picker=force_picker)
+    return record, save_js_handler(
+        url,
+        filename,
+        key,
+        force_picker=force_picker,
+        revision=workspace.workspace_revision,
+    )
 
 
 def save_workspace_from_dialog(
@@ -189,7 +239,17 @@ def close_workspace(session: WorkspaceSession, workspace: Workspace) -> None:
         if session.workspace_dialog is not None:
             session.workspace_dialog.close()
             session.workspace_dialog = None
-        WorkspaceController(session.store).delete(workspace)
+        try:
+            WorkspaceController(session.store).delete(workspace)
+        except KeyError:
+            pass
+        except WorkspaceConflictError:
+            ui.notify(
+                "This workspace changed before it could be closed. Review it and try again.",
+                type="warning",
+            )
+            session.rebuild()
+            return
         remaining = session.store.list()
         if session.workspace_id == workspace_id:
             session.reset_navigation(remaining[0].id if remaining else None)

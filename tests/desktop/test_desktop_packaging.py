@@ -482,6 +482,55 @@ def test_desktop_crash_preserves_recovery_checkpoint(monkeypatch, tmp_path: Path
     assert checkpoint_cleared == []
 
 
+def test_desktop_native_shutdown_hook_runs_orderly_cleanup_even_without_serve_returning(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from nicegui import app as nicegui_app
+    from nicegui import native as nicegui_native
+
+    from rbs.desktop.capability import DesktopCapability
+    from rbs.ui import app as ui_app
+
+    invalidated = []
+    removed = []
+    checkpoint_cleared = []
+    fake_store = SimpleNamespace(invalidate=lambda reason: invalidated.append(reason))
+    fake_host = SimpleNamespace(
+        document_io=SimpleNamespace(
+            path=None,
+            clear_recovery_checkpoint=lambda: checkpoint_cleared.append(True) or True,
+        ),
+        principal=lambda _request: "local",
+        store_for=lambda _principal: fake_store,
+    )
+    monkeypatch.setattr(desktop, "_build_runtime", lambda _options: fake_host)
+    monkeypatch.setattr(desktop, "remove_desktop_state_db", lambda path: removed.append(path))
+    monkeypatch.setattr(nicegui_native, "find_open_port", lambda: 8125)
+    monkeypatch.setattr(DesktopCapability, "install", lambda _self, _app: None)
+
+    def simulate_native_stop_and_exit(_host, **_options) -> None:
+        # NiceGUI's stop_and_exit() runs on_shutdown handlers then calls os._exit(0),
+        # so serve() never returns to the caller's trailing finally block.
+        for handler in list(nicegui_app._shutdown_handlers):
+            handler()
+        raise BaseException("simulated os._exit(0)")
+
+    monkeypatch.setattr(ui_app, "serve", simulate_native_stop_and_exit)
+
+    with pytest.raises(BaseException, match="simulated os._exit"):
+        desktop.run_desktop(
+            desktop.DesktopOptions(
+                document=None,
+                state_db=tmp_path / "state.sqlite",
+                remove_state_db_on_exit=True,
+            )
+        )
+
+    assert checkpoint_cleared == [True]
+    assert invalidated == ["desktop application has closed"]
+    assert removed == [tmp_path / "state.sqlite"]
+
+
 def test_frozen_solver_command_uses_the_bundled_console_helper(monkeypatch) -> None:
     monkeypatch.delenv(SOLVER_COMMAND_ENV, raising=False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)

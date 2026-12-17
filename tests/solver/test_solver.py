@@ -1801,3 +1801,273 @@ def test_portfolio_records_how_the_budget_was_spent() -> None:
 
     assert not schedule.is_empty()
     assert any("3 concurrent solves" in note for note in schedule.meta.notes)
+
+
+def test_symmetry_does_not_chain_mandatory_and_elective_fallback_clinic() -> None:
+    from ortools.sat.python import cp_model
+
+    from rbs.catalog import blank_instance
+    from rbs.models.locks import LockedPlacement
+    from rbs.models.resident import Resident
+    from rbs.solver.core.compile import compile_problem
+
+    raw = blank_instance().model_dump(mode="json")
+    raw["solver"]["auto_balance_clinic_blocks"] = False
+    raw["clinic_policy"]["sites"][0]["half_days"] = [
+        {"weekday": day, "session": sess, "attendings": 1}
+        for day in ("monday", "tuesday", "wednesday", "thursday", "friday")
+        for sess in ("morning", "afternoon")
+    ]
+    raw["residents"] = [
+        Resident(id="resident-001", name="Ada Lovelace", pgy=1).model_dump(mode="json")
+    ]
+    raw["rotations"].extend(
+        [
+            {
+                "id": "elective",
+                "code": "ELEC",
+                "name": "Elective",
+                "kind": "elective",
+                "pgy_rules": [{"pgy": 1, "block_configs": [{"duration_weeks": 2}]}],
+            },
+            {
+                "id": "filler_a",
+                "code": "FA",
+                "name": "Filler A",
+                "kind": "standard",
+                "pgy_rules": [{"pgy": 1, "block_configs": [{"duration_weeks": 4}]}],
+            },
+            {
+                "id": "filler_b",
+                "code": "FB",
+                "name": "Filler B",
+                "kind": "standard",
+                "pgy_rules": [{"pgy": 1, "block_configs": [{"duration_weeks": 4}]}],
+            },
+        ]
+    )
+    raw["requirements"] = [
+        {
+            "pgy": 1,
+            "blocks": [
+                {"rotation_id": "clinic", "duration_weeks": 2, "count": 1},
+                {"rotation_id": "elective", "duration_weeks": 2, "count": 1},
+                {"rotation_id": "filler_a", "duration_weeks": 4, "count": 6},
+                {"rotation_id": "filler_b", "duration_weeks": 4, "count": 6},
+            ],
+        }
+    ]
+    # Lock the elective fallback Clinic earlier (weeks 1-2) than the mandatory Clinic (weeks 3-4).
+    raw["locks"] = [
+        LockedPlacement(
+            resident_id="resident-001",
+            rotation_id="clinic",
+            elective=True,
+            weeks=[1, 2],
+            exact_block=True,
+        ).model_dump(mode="json"),
+        LockedPlacement(
+            resident_id="resident-001",
+            rotation_id="clinic",
+            elective=False,
+            weeks=[3, 4],
+            exact_block=True,
+        ).model_dump(mode="json"),
+    ]
+    instance = SchedulerInput.model_validate(raw)
+    compiled = compile_problem(instance, instance.solver, cp_model)
+    solver = cp_model.CpSolver()
+    status = solver.Solve(compiled.context.model)
+    assert status in {cp_model.OPTIMAL, cp_model.FEASIBLE}
+
+
+def test_unstaffed_pgy_min_concurrent_does_not_block_and_zero_occurrence_min_fails_fast() -> None:
+    from ortools.sat.python import cp_model
+
+    from rbs.catalog import blank_instance
+    from rbs.models.enums import RotationKind, SolverEngineName, SolverStatus
+    from rbs.models.resident import Resident
+    from rbs.models.schedule import Assignment, Schedule, ScheduleMeta
+    from rbs.solver.core.compile import ModelBuildError, compile_problem
+    from rbs.solver.validation import validate_schedule
+    from rbs.training_levels import add_training_level
+
+    base = add_training_level(blank_instance(), code="PGY2", label="PGY 2")
+    raw = base.model_dump(mode="json")
+    raw["residents"] = [
+        Resident(id="resident-001", name="Ada Lovelace", pgy=1).model_dump(mode="json")
+    ]
+    raw["rotations"].append(
+        {
+            "id": "filler",
+            "code": "FILL",
+            "name": "Filler",
+            "kind": "standard",
+            "pgy_rules": [{"pgy": 1, "block_configs": [{"duration_weeks": 2}]}],
+        }
+    )
+    clinic = next(rot for rot in raw["rotations"] if rot["id"] == "clinic")
+    clinic["pgy_rules"].append(
+        {"pgy": 2, "min_concurrent": 1, "block_configs": [{"duration_weeks": 2}]}
+    )
+    raw["requirements"][0]["blocks"] = [
+        {"rotation_id": "clinic", "duration_weeks": 2, "count": 13},
+        {"rotation_id": "filler", "duration_weeks": 2, "count": 13},
+    ]
+    instance = SchedulerInput.model_validate(raw)
+
+    # Unstaffed PGY2 min_concurrent=1 must neither fail compile nor fail validation.
+    compiled = compile_problem(instance, instance.solver, cp_model)
+    assert compiled.context.occurrences
+    schedule = Schedule(
+        meta=ScheduleMeta(
+            academic_year=instance.academic_year,
+            engine=SolverEngineName.CP_SAT,
+            status=SolverStatus.OPTIMAL,
+            solver_status=SolverStatus.OPTIMAL,
+        ),
+        assignments=[
+            Assignment(
+                resident_id="resident-001",
+                rotation_id="clinic" if idx % 2 == 0 else "filler",
+                kind=RotationKind.CLINIC if idx % 2 == 0 else RotationKind.STANDARD,
+                start_week=start,
+                end_week=start + 1,
+                weeks=[start, start + 1],
+                block_start_week=start,
+                block_duration_weeks=2,
+            )
+            for idx, start in enumerate(range(1, 53, 2))
+        ],
+    )
+    validation = validate_schedule(instance, schedule, required_clinic_sessions=False)
+    assert validation.errors == ()
+
+    # A rotation with zero occurrences and overall min_concurrent=1 must fail fast at readiness
+    # and in constraints._capacity even when readiness is bypassed.
+    from rbs.solver.readiness import ReadinessResult
+
+    fmed = next(rot for rot in raw["rotations"] if rot["id"] == "fmed")
+    fmed["capacity"] = {"min_concurrent": 1}
+    impossible = SchedulerInput.model_validate(raw)
+    with pytest.raises(ModelBuildError, match="overall minimum of 1"):
+        compile_problem(impossible, impossible.solver, cp_model)
+    with pytest.raises(ModelBuildError, match="fmed total week 1 has no candidates"):
+        compile_problem(impossible, impossible.solver, cp_model, readiness=ReadinessResult())
+
+
+def test_clinic_min_residents_shortfall_is_warning_and_manual_override_is_scoped() -> None:
+    from rbs.catalog import blank_instance
+    from rbs.models.enums import RotationKind, Session, SolverEngineName, SolverStatus, Weekday
+    from rbs.models.resident import Resident
+    from rbs.models.schedule import AssignedClinic, Assignment, Schedule, ScheduleMeta
+    from rbs.solver.validation import validate_schedule
+
+    raw = blank_instance().model_dump(mode="json")
+    raw["residents"] = [
+        Resident(id="resident-001", name="Ada Lovelace", pgy=1).model_dump(mode="json"),
+        Resident(id="resident-002", name="Grace Hopper", pgy=1).model_dump(mode="json"),
+    ]
+    site = raw["clinic_policy"]["sites"][0]
+    site["half_days"] = [
+        {"weekday": "monday", "session": "morning", "attendings": 1, "min_residents": 1}
+    ]
+    raw["clinic_policy"]["sites"].append(
+        {
+            "id": "second",
+            "name": "Second Clinic",
+            "color": "#28735C",
+            "residents_per_attending": 4,
+            "half_days": [
+                {"weekday": "monday", "session": "morning", "attendings": 1, "min_residents": 0}
+            ],
+        }
+    )
+    raw["clinic_policy"]["allocation_rules"] = [
+        {"clinic_id": site["id"], "min_percent": 100, "target_percent": 100, "max_percent": 100},
+        {"clinic_id": "second", "min_percent": 0, "target_percent": 0, "max_percent": 100},
+    ]
+    raw["rotations"].append(
+        {
+            "id": "filler",
+            "code": "FILL",
+            "name": "Filler",
+            "kind": "standard",
+            "pgy_rules": [{"pgy": 1, "block_configs": [{"duration_weeks": 2}]}],
+        }
+    )
+    raw["requirements"][0]["blocks"] = [
+        {"rotation_id": "clinic", "duration_weeks": 2, "count": 13},
+        {"rotation_id": "filler", "duration_weeks": 2, "count": 13},
+    ]
+    instance = SchedulerInput.model_validate(raw)
+
+    # resident-001 has a manual_override slot at second clinic; resident-002 does not.
+    def _assignments(resident_id: str, first_block_slots: list[AssignedClinic]) -> list[Assignment]:
+        return [
+            Assignment(
+                resident_id=resident_id,
+                rotation_id="clinic" if idx % 2 == 0 else "filler",
+                kind=RotationKind.CLINIC if idx % 2 == 0 else RotationKind.STANDARD,
+                start_week=start,
+                end_week=start + 1,
+                weeks=[start, start + 1],
+                block_start_week=start,
+                block_duration_weeks=2,
+                clinic_slots=first_block_slots if start == 1 else [],
+            )
+            for idx, start in enumerate(range(1, 53, 2))
+        ]
+
+    schedule = Schedule(
+        meta=ScheduleMeta(
+            academic_year=instance.academic_year,
+            engine=SolverEngineName.CP_SAT,
+            status=SolverStatus.OPTIMAL,
+            solver_status=SolverStatus.OPTIMAL,
+        ),
+        assignments=[
+            *_assignments(
+                "resident-001",
+                [
+                    AssignedClinic(
+                        week=1,
+                        weekday=Weekday.MONDAY,
+                        session=Session.MORNING,
+                        site="second",
+                        manual_override=True,
+                    )
+                ],
+            ),
+            *_assignments(
+                "resident-002",
+                [
+                    AssignedClinic(
+                        week=2,
+                        weekday=Weekday.MONDAY,
+                        session=Session.MORNING,
+                        site="second",
+                        manual_override=False,
+                    )
+                ],
+            ),
+        ],
+    )
+
+    result = validate_schedule(instance, schedule, required_clinic_sessions=False)
+    assert result.errors == ()
+    # Week 2 Mon AM (no manual override) warns about min_residents; week 1 Mon AM is exempted.
+    assert any("below minimum capacity: week 2 monday morning" in w for w in result.warnings)
+    assert not any("below minimum capacity: week 1 monday morning" in w for w in result.warnings)
+    # resident-002 (no manual override) warns about min_percent; resident-001 is exempted.
+    assert any(w.startswith("resident-002 has 0/1 clinic sessions") for w in result.warnings)
+    assert not any(w.startswith("resident-001 has") for w in result.warnings)
+
+
+def test_objective_weights_enforce_upper_bound() -> None:
+    from pydantic import ValidationError
+
+    from rbs.models.solver_options import ObjectiveWeights
+
+    with pytest.raises(ValidationError):
+        ObjectiveWeights(clinic_block_week_evenness=10_000_000)

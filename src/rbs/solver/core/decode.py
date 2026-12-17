@@ -25,7 +25,7 @@ from rbs.solver.core.clinic_allocation import (
 from rbs.solver.core.clinic_seating import solved_seating
 from rbs.solver.core.context import CompiledProblem
 from rbs.solver.diagnostic_summaries import validation_failure_diagnostics
-from rbs.solver.planning import Occurrence, weeks_covered
+from rbs.solver.planning import Occurrence, effective_lock_rotation_id, weeks_covered
 from rbs.solver.reference import changed_resident_weeks
 from rbs.solver.validation import validate_schedule
 
@@ -56,6 +56,11 @@ def decode_solution(
         if selected:
             chosen.append((occurrence, selected[0]))
 
+    effective_locks = {
+        (lock.resident_id, week): (effective_lock_rotation_id(instance, lock), lock.elective)
+        for lock in instance.locks
+        for week in lock.weeks
+    }
     assignments: list[Assignment] = []
     for occurrence, start in chosen:
         rotation = context.rotations[occurrence.rotation_id]
@@ -65,7 +70,7 @@ def decode_solution(
         locked = [
             week
             for week in block_weeks
-            if instance.locked_assignment(occurrence.resident_id, week)
+            if effective_locks.get((occurrence.resident_id, week))
             == (occurrence.rotation_id, occurrence.elective)
         ]
         solved_clinic = _solved_clinic(

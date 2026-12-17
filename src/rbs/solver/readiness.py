@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import RotationKind
 from rbs.models.instance import SolverProblem
 from rbs.models.schedule import Schedule
@@ -112,6 +113,7 @@ def check_solve_readiness(
         )
 
     issues.extend(_missing_elective_fallbacks(instance, staffed))
+    issues.extend(_unmatched_rotation_group_waivers(instance, staffed))
     issues.extend(_rotation_rule_conflicts(instance, staffed))
     issues.extend(_uncoverable_clinic_sessions(instance, reference_schedule))
     return ReadinessResult(
@@ -421,26 +423,99 @@ def _some_resident_still_requires(
     return False
 
 
+def _unmatched_rotation_group_waivers(
+    instance: SolverProblem,
+    staffed: set[int],
+) -> list[ReadinessIssue]:
+    """Catch partial waivers on a symmetric rotation group before compilation."""
+    issues: list[ReadinessIssue] = []
+    for group in instance.rotation_groups:
+        if group.anchor_rotation_id is not None or group.pgy not in staffed:
+            continue
+        curriculum = instance.curriculum_for(group.pgy)
+        direct_counts = {
+            rotation_id: sum(
+                block.count
+                for block in curriculum.blocks
+                if block.rotation_id == rotation_id
+            )
+            for rotation_id in group.rotation_ids
+        }
+        for resident in instance.residents:
+            if resident.pgy != group.pgy:
+                continue
+            remaining = {}
+            for rotation_id in group.rotation_ids:
+                waived = sum(
+                    1
+                    for waiver in instance.resident_rotation_waivers
+                    if waiver.resident_id == resident.id and waiver.rotation_id == rotation_id
+                )
+                replaced = sum(
+                    1
+                    for block in instance.manual_clinic_blocks
+                    if block.resident_id == resident.id
+                    and block.replaces_rotation_id == rotation_id
+                )
+                remaining[rotation_id] = max(0, direct_counts[rotation_id] - waived - replaced)
+            if len(set(remaining.values())) > 1:
+                names = " + ".join(
+                    instance.rotation(rotation_id).name for rotation_id in group.rotation_ids
+                )
+                counts = ", ".join(
+                    f"{instance.rotation(rotation_id).name}={remaining[rotation_id]}"
+                    for rotation_id in group.rotation_ids
+                )
+                issues.append(
+                    ReadinessIssue(
+                        code="unmatched_rotation_group_waiver",
+                        message=(
+                            f"{resident.name}: rotation group {names} has unequal remaining "
+                            f"block counts ({counts})."
+                        ),
+                        suggestions=(
+                            "Waive all rotations in the group together for this resident, "
+                            "or remove the partial waiver.",
+                        ),
+                        pgy=group.pgy,
+                    )
+                )
+    return issues
+
+
 def _potential_resident_weeks(instance: SolverProblem) -> defaultdict[tuple[str, int], int]:
     """Return a safe upper bound on resident-weeks available to each rotation.
 
-    Elective possibilities are deliberately over-counted. That keeps the check
-    conclusive: if even this generous upper bound cannot sustain a weekly
-    minimum, the complete model cannot sustain it either.
+    Elective possibilities are deliberately over-counted across actual
+    candidates. That keeps the check conclusive: if even this generous upper
+    bound cannot sustain a weekly minimum, the complete model cannot sustain
+    it either.
     """
+    placeholder_mode = bool(getattr(instance, "use_placeholder_electives", False))
     result: defaultdict[tuple[str, int], int] = defaultdict(int)
     for resident in instance.residents:
         curriculum = instance.curriculum_for(resident.pgy)
+        requested_or_locked = {
+            pref.rotation_id for pref in resident.elective_preferences
+        } | {
+            lock.rotation_id
+            for lock in instance.locks
+            if lock.resident_id == resident.id and lock.elective
+        }
         for block in curriculum.blocks:
             source = instance.rotation(block.rotation_id)
             weeks = block.duration_weeks * block.count
             if source.kind is not RotationKind.ELECTIVE:
                 result[source.id, resident.pgy] += weeks
                 continue
+            if placeholder_mode:
+                result[PLACEHOLDER_ELECTIVE_ID, resident.pgy] += weeks
+                continue
             for candidate in instance.rotations:
                 option = instance.electives.option_for(candidate.id)
                 eligible = (
-                    option is not None
+                    candidate.id in requested_or_locked
+                    and option is not None
                     and option.allows(resident.pgy, block.duration_weeks)
                     and candidate.allows_duration(block.duration_weeks, pgy=resident.pgy)
                 ) or instance.is_elective_fallback_rotation(
@@ -453,7 +528,12 @@ def _potential_resident_weeks(instance: SolverProblem) -> defaultdict[tuple[str,
 
         for override in instance.resident_rotation_overrides:
             if override.resident_id == resident.id:
-                result[override.rotation_id, resident.pgy] += override.duration_weeks
+                target_id = (
+                    PLACEHOLDER_ELECTIVE_ID
+                    if placeholder_mode and override.elective
+                    else override.rotation_id
+                )
+                result[target_id, resident.pgy] += override.duration_weeks
         for block in instance.manual_clinic_blocks:
             if block.resident_id == resident.id:
                 result[block.rotation_id, resident.pgy] += block.duration_weeks

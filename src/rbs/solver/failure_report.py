@@ -85,9 +85,12 @@ def describe_solver_failure(schedule: Schedule) -> SolverFailureReport | None:
             diagnostics=diagnostics,
         )
 
-    timed_out = raw_status is SolverStatus.UNKNOWN and any(
-        "within" in note and "no feasible schedule" in note.casefold()
-        for note in schedule.meta.notes
+    timed_out = raw_status is SolverStatus.UNKNOWN and (
+        any(diagnostic.code == "time_limit_exceeded" for diagnostic in diagnostics)
+        or any(
+            "within" in note and "no feasible schedule" in note.casefold()
+            for note in schedule.meta.notes
+        )
     )
     if timed_out:
         return SolverFailureReport(
