@@ -87,6 +87,19 @@ def section_tabs(*, on_change: Callable | None = None) -> Tabs:
     )
 
 
+@contextmanager
+def editor_section(title: str, *, description: str | None = None) -> Iterator[None]:
+    """Group related fields with a heading, without adding a nested card."""
+    from nicegui import ui
+
+    with ui.column().classes("w-full min-w-0 gap-3"):
+        with ui.column().classes("w-full gap-1"):
+            ui.label(title).props("role=heading aria-level=3").classes("rbs-type-section-title")
+            if description:
+                ui.label(description).classes("rbs-type-secondary rbs-text-muted")
+        yield
+
+
 def configuration_sections(
     labels: Mapping[str, str], *, active_section: str,
 ) -> tuple[Tabs, dict[str, TabPanel]]:

@@ -42,6 +42,8 @@ def test_application_and_stdlib_logs_share_one_versioned_json_schema() -> None:
             private_payload="must be dropped",
         )
         logging.getLogger("dependency.example").warning("dependency warning")
+        logging.getLogger("httpx2").info("HTTP request")
+        logging.getLogger("httpcore2.connection").debug("connection details")
     finally:
         runtime.close()
 

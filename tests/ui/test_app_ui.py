@@ -1027,7 +1027,6 @@ def test_general_settings_leads_with_the_annual_calendar(tmp_path) -> None:
     from datetime import timedelta
 
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.catalog import sample_instance
     from rbs.store import Store
@@ -1072,14 +1071,6 @@ def test_general_settings_leads_with_the_annual_calendar(tmp_path) -> None:
 
     new_start = current + timedelta(weeks=1)
     week_start.value = new_start.isoformat()
-    event = ValueChangeEventArguments(
-        sender=week_start,
-        client=week_start.client,
-        value=new_start.isoformat(),
-        previous_value=current.isoformat(),
-    )
-    for handler in week_start._change_handlers:
-        handler(event)
 
     assert store.get(workspace.id).instance.calendar.first_week_start == new_start
 
@@ -2191,7 +2182,6 @@ def test_first_tab_visit_renders_a_stale_panel(tmp_path) -> None:
 
 def test_ranking_electives_redraws_one_resident_not_the_whole_directory(tmp_path) -> None:
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.catalog import sample_instance
     from rbs.store import Store
@@ -2236,11 +2226,6 @@ def test_ranking_electives_redraws_one_resident_not_the_whole_directory(tmp_path
     def choose(value: str) -> None:
         select = live(lambda element: element.__class__.__name__ == "Select")[-1]
         select.value = value
-        for listener in select._event_listeners.values():
-            if listener.type == "update:model-value":
-                listener.handler(
-                    ValueChangeEventArguments(sender=select, client=select.client, value=value)
-                )
 
     options = list(elective_preference_options(instance, instance.residents_by_id[resident_id]))
     directory_before = {id(element) for element in directory_items()}

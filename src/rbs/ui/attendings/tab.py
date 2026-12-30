@@ -1168,45 +1168,24 @@ def _attending_form(
                     initial_weekly_schedules,
                 )
                 message = f"Saved {saved_attending.name}"
-            if guard is not None:
-                guard.clear()
-            ui.notify(message, type="positive")
-            on_save(updated, saved_attending.id)
+            with ui.context.client:
+                on_save(updated, saved_attending.id)
+                if guard is not None:
+                    guard.clear()
+                ui.notify(message, type="positive")
             return True
         except (TypeError, ValidationError, ValueError) as exc:
             ui.notify(_validation_message(exc), type="negative", multi_line=True)
             return False
 
-    title = "New attending" if creating else "Edit attending"
-    subtitle = (
-        "Add their basic schedule details. Targets, work, and vacation come next."
-        if creating
-        else (
-            f"Update {attending.name}'s dates, targets, preferred schedule, and vacation."
-        )
-    )
-    with master_detail.detail_card():
-        with ui.row().classes("w-full items-center justify-between gap-4 p-5"):
-            with ui.column().classes("gap-0"):
-                ui.label(title).classes("rbs-type-page-title")
-                ui.label(subtitle).classes("rbs-text-muted")
-            with ui.row().classes("items-center gap-2"):
-                ui.button(
-                    "Add attending" if creating else "Save changes",
-                    icon="person_add" if creating else "save",
-                    on_click=save,
-                ).props(PRIMARY_BUTTON_PROPS)
-                with ui.button(
-                    icon="close",
-                    on_click=partial(confirm_guarded_navigation, guard, on_cancel),
-                ).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Cancel attending editing'",
-                    )
-                ):
-                    ui.tooltip("Cancel attending editing")
-        ui.separator()
+    with master_detail.editor_card(
+        "New attending" if attending is None else f"Edit attending · {attending.name}",
+        save_label="Add attending" if creating else "Save changes",
+        save_icon="person_add" if creating else "save",
+        on_save=save,
+        close_label="Cancel attending editing",
+        on_close=partial(confirm_guarded_navigation, guard, on_cancel, proceed_after_save=False),
+    ):
         if creating:
             with ui.column().classes("w-full gap-5 p-5"):
                 _attending_details_editor(
@@ -1216,27 +1195,12 @@ def _attending_form(
                     autofocus=True,
                 )
         else:
-            with (
-                page_shells.section_tabs()
-                .classes(
-                    "rbs-resident-schedule-tabs rbs-attending-editor-tabs w-full min-w-0"
-                ) as editor_tabs
-            ):
-                details_tab = ui.tab("details", label="Details", icon="person")
-                targets_tab = ui.tab(
-                    "weekly_targets",
-                    label="Targets",
-                    icon="track_changes",
-                )
-                preferences_tab = ui.tab(
-                    "preferences",
-                    label="Preferences",
-                    icon="favorite_border",
-                )
-                vacation_tab = ui.tab("vacation", label="Vacation", icon="beach_access")
-            with ui.tab_panels(editor_tabs, value=details_tab).classes(
-                "rbs-resident-schedule-panels w-full min-w-0"
-            ):
+            with page_shells.section_tabs().classes("w-full") as editor_tabs:
+                details_tab = ui.tab("details", label="Details")
+                targets_tab = ui.tab("weekly_targets", label="Targets")
+                preferences_tab = ui.tab("preferences", label="Preferences")
+                vacation_tab = ui.tab("vacation", label="Vacation")
+            with ui.tab_panels(editor_tabs, value=details_tab, animated=False).classes("w-full"):
                 with ui.tab_panel(details_tab).classes("p-0"):
                     with ui.column().classes("w-full gap-5 p-5"):
                         half_days_per_week = _attending_details_editor(
@@ -1268,6 +1232,11 @@ def _attending_form(
                         )
 
     def current_editor_state() -> dict[str, object]:
+        def custom_date(boundary: str) -> str | None:
+            if getattr(controls[f"default_{boundary}"], "value", False):
+                return None
+            return str(getattr(controls[boundary], "value", "") or "")
+
         return {
             "name": str(getattr(controls["name"], "value", "") or ""),
             "half_days_per_week": getattr(
@@ -1275,12 +1244,8 @@ def _attending_form(
                 "value",
                 None,
             ),
-            "default_start": bool(
-                getattr(controls["default_start"], "value", False)
-            ),
-            "start": str(getattr(controls["start"], "value", "") or ""),
-            "default_end": bool(getattr(controls["default_end"], "value", False)),
-            "end": str(getattr(controls["end"], "value", "") or ""),
+            "start": custom_date("start"),
+            "end": custom_date("end"),
             "eligible_clinics": sorted(getattr(controls["eligible_clinics"], "value", []) or []),
             "vacations": [
                 vacation.model_dump(mode="json") for vacation in initial_vacations
@@ -1337,110 +1302,80 @@ def _attending_details_editor(
     from nicegui import ui
 
     first_day, last_day = academic_year_date_range(instance)
-    initial_start = attending.schedule_start_date if attending is not None else None
-    initial_end = attending.schedule_end_date if attending is not None else None
-
-    with ui.column().classes("w-full gap-3"):
-        ui.label("Basic information").classes("rbs-type-section-title")
-        with ui.row().classes("w-full items-start gap-4 flex-wrap"):
-            name = (
-                ui.input(
-                    "Full name",
-                    value=(attending.name if attending is not None else ""),
-                )
-                .props("outlined autofocus" if autofocus else "outlined")
-                .classes("w-full md:flex-1")
+    with ui.row().classes("w-full items-start gap-4"):
+        name = (
+            ui.input("Full name", value=attending.name if attending else "")
+            .props("outlined autofocus" if autofocus else "outlined")
+            .classes("w-full min-w-0 md:flex-1")
+        )
+        half_days_per_week = (
+            ui.number(
+                "Half-days per week",
+                value=(
+                    attending.half_days_per_week
+                    if attending else DEFAULT_ATTENDING_HALF_DAYS_PER_WEEK
+                ),
+                min=0,
+                max=MAX_ATTENDING_HALF_DAYS_PER_WEEK,
+                step=1,
+                precision=0,
             )
-            half_days_per_week = (
-                ui.number(
-                    "Half-days per week",
-                    value=(
-                        attending.half_days_per_week
-                        if attending is not None
-                        else DEFAULT_ATTENDING_HALF_DAYS_PER_WEEK
-                    ),
-                    min=0,
-                    max=MAX_ATTENDING_HALF_DAYS_PER_WEEK,
-                    step=1,
-                    precision=0,
-                )
-                .props("outlined")
-                .classes("w-full md:w-48")
-            )
-        if autofocus:
-            name.run_method("focus")
-        controls["name"] = name
-        controls["half_days_per_week"] = half_days_per_week
+            .props("outlined")
+            .classes("w-full md:w-48")
+        )
+    if autofocus:
+        name.run_method("focus")
+    controls["name"] = name
+    controls["half_days_per_week"] = half_days_per_week
 
-    with ui.column().classes(
-        "rbs-attending-form-section w-full gap-4 rounded p-4"
-    ):
-        with ui.column().classes("gap-0"):
-            ui.label("Schedule dates").classes("rbs-type-section-title")
-        with ui.row().classes("w-full items-start gap-4 flex-wrap"):
-            start_default = ui.checkbox(
-                "Use academic year start",
-                value=initial_start is None,
-            ).props("dense")
-            start = (
-                ui.input(
-                    "Schedule start date",
-                    value=(initial_start or first_day).isoformat(),
-                )
+    def schedule_date(boundary: str, default: date, initial: date | None) -> None:
+        # Keep each custom date in place while hidden so toggling the default
+        # never overwrites the user's draft or changes keyboard order.
+        with ui.column().classes("w-full min-w-0 gap-2 sm:flex-1"):
+            with ui.row().classes("items-center gap-2"):
+                use_default = ui.checkbox(
+                    f"Use academic year {boundary}", value=initial is None,
+                ).props("dense")
+                ui.label(_date_label(default)).classes(
+                    "rbs-type-secondary rbs-text-muted"
+                ).bind_visibility_from(use_default, "value")
+            field = (
+                ui.input(f"Schedule {boundary} date", value=(initial or default).isoformat())
                 .props(
-                    f"outlined type=date min={first_day.isoformat()} "
+                    f"outlined dense type=date min={first_day.isoformat()} "
                     f"max={last_day.isoformat()}"
                 )
-                .classes("w-full md:flex-1")
+                .classes("w-full")
+                .bind_visibility_from(use_default, "value", value=False)
             )
-            start.set_enabled(initial_start is not None)
-        with ui.row().classes("w-full items-start gap-4 flex-wrap"):
-            end_default = ui.checkbox(
-                "Use academic year end",
-                value=initial_end is None,
-            ).props("dense")
-            end = (
-                ui.input(
-                    "Schedule end date",
-                    value=(initial_end or last_day).isoformat(),
-                )
-                .props(
-                    f"outlined type=date min={first_day.isoformat()} "
-                    f"max={last_day.isoformat()}"
-                )
-                .classes("w-full md:flex-1")
-            )
-            end.set_enabled(initial_end is not None)
+            field.bind_enabled_from(field, "visible")
+        controls[f"default_{boundary}"] = use_default
+        controls[boundary] = field
 
-        start_default.on_value_change(
-            lambda event: start.set_enabled(not bool(event.value))
-        )
-        end_default.on_value_change(lambda event: end.set_enabled(not bool(event.value)))
-        controls.update(
-            {
-                "default_start": start_default,
-                "start": start,
-                "default_end": end_default,
-                "end": end,
-            }
-        )
-    with ui.column().classes("w-full gap-3"):
-        controls["eligible_clinics"] = ui.select(
-            {site.id: site.name for site in instance.clinic_policy.sites
-             if site.id in instance.attending_managed_clinic_ids},
+    with page_shells.editor_section("Schedule dates"):
+        with ui.row().classes("w-full items-start gap-4"):
+            schedule_date("start", first_day, attending.schedule_start_date if attending else None)
+            schedule_date("end", last_day, attending.schedule_end_date if attending else None)
+
+    eligible_sites = {
+        site.id: site.name for site in instance.clinic_policy.sites
+        if site.id in instance.attending_managed_clinic_ids
+    }
+    with ui.column().classes("w-full gap-2"):
+        clinics = ui.select(
+            eligible_sites,
             value=list(attending.eligible_clinic_ids) if attending else [],
             multiple=True, with_input=True, label="Eligible clinics",
         ).props("outlined use-chips options-dense").classes("w-full")
-        controls["eligible_clinics"].set_enabled(bool(instance.attending_managed_clinic_ids))
-        if not instance.attending_managed_clinic_ids:
-            ui.label(
-                "Switch a clinic to attending-managed to select it here."
-            ).classes("rbs-type-caption rbs-text-muted")
+        clinics.set_enabled(bool(eligible_sites))
+        clinics.set_visibility(bool(eligible_sites))
+        controls["eligible_clinics"] = clinics
         ui.label(
-            "Select attending-managed clinics where this attending may precept. "
-            "An empty list allows none. "
-            "Hand-entered and locked work may override eligibility."
-        ).classes("rbs-type-caption rbs-text-muted")
+            "RBS schedules precepting only at selected clinics. "
+            "Hand-entered and locked work can override eligibility."
+            if eligible_sites
+            else "Set a clinic to Attending-managed to choose eligible clinics here."
+        ).classes("rbs-type-secondary rbs-text-muted")
     return half_days_per_week
 
 
@@ -1451,86 +1386,56 @@ def _weekly_shift_target_editor(
     from nicegui import ui
 
     by_work_type = {target.work_type: target for target in targets}
-    with ui.column().classes("w-full gap-0"):
-        ui.label("Weekly category targets").classes("rbs-type-section-title")
-        ui.label(
-            "Set a minimum and maximum for each recurring category. A Fixed range is "
-            "required; a Flexible range is preferred. Special/Other work is added "
-            "directly to the schedule."
-        ).classes("rbs-type-caption rbs-text-muted")
 
-    for work_type in ATTENDING_WEEKLY_TARGET_WORK_TYPES:
-        category_label = _WORK_TYPE_OPTIONS[work_type.value]
+    def add_category(work_type: AttendingWorkType) -> None:
+        category = _WORK_TYPE_OPTIONS[work_type.value]
         configured = by_work_type.get(work_type)
-        with ui.column().classes(
-            "rbs-attending-form-section w-full gap-3 rounded p-4"
-        ):
-            with ui.row().classes("w-full items-center gap-3"):
-                ui.icon("track_changes").classes("rbs-text-primary")
-                ui.label(category_label).classes("rbs-type-section-title")
-            with ui.row().classes("w-full items-start gap-3 flex-wrap"):
-                mode = (
-                    ui.select(
-                        _WEEKLY_TARGET_MODE_OPTIONS,
-                        value=(
-                            configured.mode.value
-                            if configured is not None
-                            else WEEKLY_SHIFT_TARGET_NONE
-                        ),
-                        label="Target type",
-                    )
-                    .props(
-                        "outlined options-dense "
-                        f"aria-label='{category_label} target type'"
-                    )
-                    .classes("w-full md:w-40")
+        with ui.row().classes("w-full items-start gap-3"):
+            mode = (
+                ui.select(
+                    _WEEKLY_TARGET_MODE_OPTIONS,
+                    value=configured.mode.value if configured else WEEKLY_SHIFT_TARGET_NONE,
+                    label=category,
                 )
-                minimum = (
+                .props(f"outlined dense options-dense aria-label='{category} target type'")
+                .classes("w-full sm:w-1/3")
+            )
+
+            def shift_count(label: str, value: int):
+                field = (
                     ui.number(
-                        "Minimum shifts per week",
-                        value=(
-                            configured.minimum_shifts_per_week
-                            if configured is not None
-                            else 0
-                        ),
+                        label,
+                        value=value,
                         min=0,
                         max=MAX_ATTENDING_HALF_DAYS_PER_WEEK,
                         step=1,
                         precision=0,
                     )
-                    .props(
-                        f"outlined aria-label='{category_label} minimum shifts per week'"
+                    .props(f"outlined dense aria-label='{category} {label.lower()}'")
+                    .classes("w-full min-w-0 sm:flex-1")
+                    .bind_visibility_from(
+                        mode, "value", backward=lambda value: value != WEEKLY_SHIFT_TARGET_NONE,
                     )
-                    .classes("w-full min-w-0 md:flex-1")
                 )
-                maximum = (
-                    ui.number(
-                        "Maximum shifts per week",
-                        value=(
-                            configured.maximum_shifts_per_week
-                            if configured is not None
-                            else 0
-                        ),
-                        min=0,
-                        max=MAX_ATTENDING_HALF_DAYS_PER_WEEK,
-                        step=1,
-                        precision=0,
-                    )
-                    .props(
-                        f"outlined aria-label='{category_label} maximum shifts per week'"
-                    )
-                    .classes("w-full min-w-0 md:flex-1")
-                )
-                minimum.set_enabled(configured is not None)
-                maximum.set_enabled(configured is not None)
+                return field.bind_enabled_from(field, "visible")
 
-                def toggle_range(event, lower=minimum, upper=maximum) -> None:
-                    enabled = event.value != WEEKLY_SHIFT_TARGET_NONE
-                    lower.set_enabled(enabled)
-                    upper.set_enabled(enabled)
+            minimum = shift_count(
+                "Minimum shifts per week", configured.minimum_shifts_per_week if configured else 0,
+            )
+            maximum = shift_count(
+                "Maximum shifts per week", configured.maximum_shifts_per_week if configured else 0,
+            )
+        controls.append((work_type, mode, minimum, maximum))
 
-                mode.on_value_change(toggle_range)
-                controls.append((work_type, mode, minimum, maximum))
+    with page_shells.editor_section(
+        "Weekly category targets",
+        description=(
+            "Fixed ranges are required. Flexible ranges are preferred. "
+            "Add Special/Other work directly to the schedule."
+        ),
+    ):
+        for work_type in ATTENDING_WEEKLY_TARGET_WORK_TYPES:
+            add_category(work_type)
 
 
 def _preferred_weekly_schedule_editor(
@@ -1549,9 +1454,8 @@ def _preferred_weekly_schedule_editor(
         with ui.column().classes("gap-0"):
             ui.label("Preferred weekly schedule").classes("rbs-type-section-title")
             ui.label(
-                "Choose the ideal weekday and AM/PM placement for recurring work. "
-                "This is a soft preference and does not place work in any week."
-            ).classes("rbs-type-caption rbs-text-muted")
+                "Preferred half-days guide scheduling without assigning work."
+            ).classes("rbs-type-secondary rbs-text-muted")
         preferred_badge = (
             ui.badge(
                 _preferred_schedule_count_label(
@@ -1581,8 +1485,7 @@ def _preferred_weekly_schedule_editor(
         )
     )
     ui.label(
-        "Click a half-day to assign or edit it. Drag work blocks to move or swap "
-        "them within the preferred week."
+        "Choose a half-day to edit it. Drag work blocks to move or swap them."
     ).classes("rbs-type-caption rbs-text-muted")
     _work_schedule_grid(
         instance,
@@ -1994,11 +1897,7 @@ def _vacation_range_editor(
     first_day, last_day = academic_year_date_range(instance)
     default_day = min(max(date.today(), first_day), last_day)
     with ui.row().classes("w-full items-center justify-between gap-3"):
-        with ui.column().classes("gap-0"):
-            ui.label("Vacation").classes("rbs-type-section-title")
-            ui.label(
-                "Add as many ranges as needed. Each range can start and end on any day."
-            ).classes("rbs-type-caption rbs-text-muted")
+        ui.label("Vacation ranges").classes("rbs-type-section-title")
         weekday_badge = (
             ui.badge(_weekday_off_label(vacations))
             .props("outline")
@@ -2020,7 +1919,6 @@ def _vacation_range_editor(
                 with ui.row().classes(
                     "rbs-attending-vacation-row w-full items-center gap-3 rounded px-4 py-3"
                 ):
-                    ui.icon("beach_access").classes("rbs-text-secondary")
                     with ui.column().classes("min-w-0 flex-1 gap-0"):
                         ui.label(_vacation_period_label(vacation)).classes("rbs-font-semibold")
                         ui.label(_weekday_count_label(vacation.weekdays)).classes(

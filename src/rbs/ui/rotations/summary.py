@@ -268,7 +268,6 @@ def _rotation_identity(
     rotation: Rotation,
     *,
     instance: SchedulerInput | None = None,
-    editing: bool = False,
 ) -> None:
     from nicegui import ui
 
@@ -281,10 +280,7 @@ def _rotation_identity(
         ):
             ui.label(rotation.code).classes("rbs-rotation-code-text")
         with ui.column().classes("min-w-0 gap-1"):
-            with ui.row().classes("items-center gap-2"):
-                ui.label(rotation.name).classes("rbs-type-page-title")
-                if editing:
-                    ui.badge("Editing", color="secondary").props("outline")
+            ui.label(rotation.name).classes("rbs-type-dialog-title")
             ui.label(
                 f"{_configured_training_level_label(rotation, instance)} · "
                 f"{_configured_duration_label(rotation)}"

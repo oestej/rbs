@@ -175,10 +175,37 @@ def detail_panel():
 
 
 @contextmanager
-def detail_card() -> Iterator[None]:
+def detail_card() -> Iterator[Any]:
     from nicegui import ui
 
-    with ui.card().props("flat bordered").classes("rbs-master-detail w-full p-0 gap-0"):
+    with ui.card().props("flat bordered").classes("rbs-master-detail w-full p-0 gap-0") as card:
+        yield card
+
+
+@contextmanager
+def editor_card(
+    title: str,
+    *,
+    save_label: str,
+    on_save: Callable[[], object],
+    close_label: str,
+    on_close: Callable[[], None],
+    save_icon: str = "save",
+) -> Iterator[None]:
+    """One visible identity and one set of actions for the entire draft."""
+    from nicegui import ui
+
+    with detail_card() as card:
+        card.classes("rbs-editor-card")
+        with ui.row().classes("rbs-editor-header w-full items-center gap-3 px-5 py-4"):
+            ui.label(title).props("role=heading aria-level=2").classes(
+                "rbs-type-dialog-title min-w-0"
+            )
+            with ui.row().classes("rbs-master-detail-actions items-center gap-2"):
+                ui.button(save_label, icon=save_icon, on_click=on_save).props(PRIMARY_BUTTON_PROPS)
+                with ui.button(icon="close", on_click=on_close).props(ICON_BUTTON_PROPS) as close:
+                    close.props["aria-label"] = close_label
+                    ui.tooltip(close_label)
         yield
 
 

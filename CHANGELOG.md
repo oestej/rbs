@@ -2,36 +2,44 @@
 
 ## [Unreleased]
 
+### Security
+
+- NiceGUI 4.2 replaces the vulnerable `orjson` package in RBS Desktop and
+  locked source installs. Existing documents need no conversion.
+
 ### Changed
 
-- Schedule exports, directory actions, and settings are easier to find across
-  pages and on narrow screens. Removing a special rotation now asks you to
-  confirm its dates and affected residents first.
+- Resident details, time off, and clinic sessions have separate tabs. RBS
+  prompts you to save unfinished edits before switching residents.
+- Attending, rotation, and clinic editors hide irrelevant options.
+- Exports, directory actions, and settings are easier to find across pages,
+  including on narrow screens.
+- Removing a special rotation now requires confirming dates and affected residents.
+- You can lock placeholder electives manually or through today. Switching back
+  to named electives keeps those dates locked.
 
 ### Fixed
 
-- Solves honor explicit weekly Clinic minimums, including weeks without an
-  eligible block. A resident can fill the year entirely with individual requirements.
-- A solve that runs out of time before completing the attending schedule keeps
-  the prior schedule. Completed weeks remain usable if only refinement times out.
+- Solves enforce weekly Clinic minimums even when no block qualifies. Individual
+  requirements can now fill a resident’s entire year.
+- If the solver runs out of time assigning attendings, RBS keeps the prior
+  schedule. Completed weeks remain usable if only refinement times out.
 - **Data compatibility** — Older schedules with missing or extra curriculum
-  blocks or misplaced fixed Clinic blocks open as out of date for repair.
-  Placeholder electives can be locked manually or through today. Their dates
-  stay locked when switching back to named electives. File and solver formats
-  are unchanged, but earlier builds may reject a manual placeholder lock.
-- Moving or unlocking one block preserves unrelated exact placements and
-  grouping exemptions for the same resident.
-- Clinic calendars and exports leave newly placed blocks empty until sessions
-  are assigned and identify sessions whose clinic was removed. Clinic choices
-  now account for each resident's capacity points.
-- **Desktop** — Save and Save As protect existing files when the document would
-  exceed the opening limit. Opening another document refreshes solve readiness.
-  Edits in one window preserve unrelated preferences changed in another.
-- Browser Save and close recognizes successful saves. When the browser downloads
-  a file instead, RBS asks you to confirm that you received it before clearing
-  the unsaved-changes warning.
-- **Cloud** — Retention cleanup rechecks activity before removing an idle
-  workspace dataset and waits for edits in progress.
+  blocks or misplaced fixed Clinic blocks open as out of date. File and solver
+  formats are unchanged. Older builds may reject manual placeholder locks.
+- Moving or unlocking a block preserves the resident’s other exact placements
+  and grouping exemptions.
+- Clinic calendars and exports leave new blocks blank until sessions are assigned
+  and flag sessions at removed clinics. Clinic choices reflect each resident’s
+  capacity points.
+- **Desktop** — Save and Save As refuse to overwrite files if the new document
+  would be too large to reopen.
+- **Desktop** — Opening a document refreshes solve readiness. Changes in one
+  window preserve unrelated preferences set in another.
+- In the browser, **Save and close** clears the unsaved changes warning after
+  a successful save or once you confirm the download.
+- **Cloud** — Cleanup waits for pending edits and rechecks activity before
+  deleting an idle workspace dataset.
 
 ## [0.2.1] - 2026-11-06
 

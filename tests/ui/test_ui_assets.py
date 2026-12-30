@@ -244,8 +244,9 @@ def test_schedule_styles_live_in_packaged_css_assets() -> None:
     assert "min-width: 0" in elective_scroll
     clinic_week = _css_rule(app_css, ".rbs-clinic-week-grid")
     assert "max-width: 100%" in clinic_week
-    assert "repeat(7, minmax(7rem, 1fr))" in clinic_week
-    assert "overflow-x: auto" in clinic_week
+    assert "repeat(7, minmax(0, 1fr))" in clinic_week
+    assert "container-type: inline-size" in clinic_week
+    assert "@container (max-width: 1024px)" in app_css
     assert ".rbs-master-directory-body" in app_css
     assert ".rbs-master-detail-panel > :only-child" in app_css
     assert ".rbs-master-detail-panel > :only-child > .rbs-master-detail:last-child" in app_css

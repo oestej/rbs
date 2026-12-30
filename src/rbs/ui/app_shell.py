@@ -57,6 +57,7 @@ from rbs.ui.clinic.tab import render_clinic_tab
 from rbs.ui.clinic.view_toggle import ClinicViewToggle
 from rbs.ui.deferred_sections import DeferredSections
 from rbs.ui.edit_policy import instance_edit_impact
+from rbs.ui.editor_guard import EditorGuard
 from rbs.ui.grid import render_grid_html
 from rbs.ui.pdf_export import present_pdf_export
 from rbs.ui.residents.tab import render_residents_tab
@@ -855,7 +856,7 @@ async def _present_csv_export(
 RESIDENT_DETAIL_REGION = "resident_detail"
 
 
-def _refresh_resident_detail(session: WorkspaceSession, panel) -> None:
+def _refresh_resident_detail(session: WorkspaceSession, panel, guard: EditorGuard) -> None:
     """Redraw the open resident without rebuilding the directory beside them.
 
     Re-entering the tab renderer rebuilds the save callbacks against the current
@@ -863,7 +864,7 @@ def _refresh_resident_detail(session: WorkspaceSession, panel) -> None:
     """
     workspace = _workspace_for_render(session)
     if workspace is not None:
-        _render_residents(session, workspace, detail_panel=panel)
+        _render_residents(session, workspace, detail_panel=panel, guard=guard)
 
 
 def _render_residents(
@@ -871,7 +872,12 @@ def _render_residents(
     workspace: Workspace,
     *,
     detail_panel=None,
+    guard: EditorGuard | None = None,
 ) -> None:
+    # The directory outlives detail-only refreshes and must guard the current draft.
+    if guard is None:
+        guard = EditorGuard()
+
     def select_resident(resident_id: str | None) -> None:
         if resident_id != session.resident_id:
             session.resident_block_schedule_editing = False
@@ -971,6 +977,7 @@ def _render_residents(
         workspace.instance,
         workspace.latest_schedule,
         detail_panel=detail_panel,
+        guard=guard,
         on_directory_ready=lambda select: setattr(session, "_select_resident_in_directory", select),
         selected_resident_id=session.resident_id,
         on_select=select_resident,
@@ -996,7 +1003,7 @@ def _render_residents(
             RESIDENT_DETAIL_REGION,
             "residents",
             panel,
-            partial(_refresh_resident_detail, session, panel),
+            partial(_refresh_resident_detail, session, panel, guard),
         )
 
 

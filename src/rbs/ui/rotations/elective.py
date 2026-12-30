@@ -113,8 +113,9 @@ def _elective_configuration(
 
     creating = selected_rotation_id == NEW_ELECTIVE_ROTATION_ID
 
-    with ui.column().classes("w-full gap-4"):
-        with master_detail.detail_card():
+    with ui.column().classes("rbs-elective-configuration w-full gap-4"):
+        with master_detail.detail_card() as overview:
+            overview.classes("rbs-elective-overview")
             with ui.column().classes("w-full gap-3 p-5"):
                 with ui.row().classes("w-full items-start justify-between gap-3"):
                     with ui.column().classes("gap-0"):
@@ -904,17 +905,14 @@ def _open_elective_properties_dialog(
                 general_tab = ui.tab(
                     "elective_properties_general",
                     label="General",
-                    icon="tune",
                 )
                 time_tab = ui.tab(
                     "elective_properties_time",
                     label="Training-level rules",
-                    icon="groups",
                 )
                 overrides_tab = ui.tab(
                     "elective_properties_overrides",
                     label="Resident overrides",
-                    icon="person_add",
                 )
             ui.space()
             actions["save"] = ui.button(
@@ -924,7 +922,7 @@ def _open_elective_properties_dialog(
             ).props(PRIMARY_BUTTON_PROPS).classes("rbs-elective-properties-save")
             ui.button(icon="close", on_click=dialog.close).props(
                 button_props(ICON_BUTTON_PROPS, "aria-label='Close shared elective properties'")
-            ).classes("rbs-elective-properties-close")
+            ).classes("rbs-elective-properties-close").tooltip("Close shared elective properties")
         with (
             ui.tab_panels(tabs, value=general_tab)
             .props("animated")
@@ -1571,55 +1569,33 @@ def _elective_rotation_editor(
             on_save_click=save,
         )
 
-    with master_detail.detail_card():
-        with ui.row().classes(
-            "rbs-rotation-detail-header w-full items-center justify-between gap-3 p-5"
-        ):
-            if creating:
-                with ui.column().classes("min-w-0 gap-1"):
-                    with ui.row().classes("items-center gap-2"):
-                        ui.label("New elective").classes("rbs-type-page-title")
-                        ui.badge("Creating", color="secondary").props("outline")
-            else:
-                _rotation_identity(rotation, instance=instance, editing=True)
-            with ui.row().classes("items-center gap-2"):
-                ui.button(
-                    "Save elective",
-                    icon="save",
-                    on_click=save,
-                ).props("unelevated no-caps")
-                with ui.button(icon="close", on_click=request_close).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Close elective editor'",
-                    )
-                ):
-                    ui.tooltip("Close elective editor")
-        ui.separator()
+    with master_detail.editor_card(
+        "New elective" if rotation is None else f"Edit elective · {rotation.name}",
+        save_label="Save elective",
+        on_save=save,
+        close_label="Close elective editor",
+        on_close=request_close,
+    ):
         with (
             page_shells.section_tabs()
             .classes("rbs-rotation-editor-tabs w-full") as editor_tabs
         ):
-            general_tab = ui.tab("elective_detail_general", label="General", icon="tune")
+            general_tab = ui.tab("elective_detail_general", label="General")
             pgy_tab = ui.tab(
                 "elective_detail_pgy",
                 label="Training-level rules",
-                icon="groups",
             )
             clinic_tab = ui.tab(
                 "elective_detail_clinic",
                 label="Clinic",
-                icon="event_available",
             )
             availability_tab = ui.tab(
                 "elective_detail_availability",
                 label="Availability",
-                icon="event_busy",
             )
 
         with (
-            ui.tab_panels(editor_tabs, value=general_tab)
-            .props("animated")
+            ui.tab_panels(editor_tabs, value=general_tab, animated=False)
             .classes("rbs-rotation-editor-panels w-full")
         ):
             with ui.tab_panel(general_tab).classes("p-0"):
@@ -1645,17 +1621,11 @@ def _elective_rotation_editor(
                     _elective_repeatable_header(
                         elective_draft,
                         title="Elective repeat rules",
-                        description=(
-                            "Leave this off to limit each resident to one block. "
-                            "When it is on, use Maximum total weeks above to limit "
-                            "their total time on this elective."
-                        ),
                         requires_shapes=False,
                     )
 
             with ui.tab_panel(pgy_tab).classes("p-0"):
                 with ui.column().classes("w-full gap-4 p-5"):
-                    ui.label("Elective Rules").classes("rbs-type-section-title")
                     _staffing_and_blocks(
                         instance,
                         draft,
@@ -1665,8 +1635,6 @@ def _elective_rotation_editor(
 
             with ui.tab_panel(clinic_tab).classes("p-0"):
                 with ui.column().classes("w-full gap-4 p-5"):
-                    with ui.column().classes("gap-0"):
-                        ui.label("Continuity clinic").classes("rbs-type-section-title")
                     clinic_editor = ui.column().classes("w-full min-w-0 max-w-full")
                     render_clinic_editor()
 
@@ -1684,12 +1652,9 @@ def _elective_rotation_editor(
                         elective_draft["blackout_weeks"],
                     )
 
-        with ui.row().classes(
-            "rbs-rotation-editor-actions w-full items-center justify-end gap-2 px-5 py-3"
-        ):
-            save_error = ui.label().classes(
-                "rbs-rotation-save-error min-w-0 flex-1 rbs-type-caption rbs-text-danger"
-            )
+        save_error = ui.label().props("role=alert").classes(
+            "rbs-rotation-editor-actions w-full px-5 py-3 rbs-type-secondary rbs-text-danger"
+        )
 
     initial_editor_state.update(deepcopy(current_editor_state()))
     if guard is not None:

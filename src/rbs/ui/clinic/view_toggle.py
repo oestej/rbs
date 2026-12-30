@@ -29,6 +29,6 @@ class ClinicViewToggle(
         legend: Element,
         legends: Mapping[str, str],
     ) -> None:
-        self._props["panel_ids"] = {name: f"c{panel.id}" for name, panel in panels.items()}
-        self._props["legend_id"] = f"c{legend.id}"
+        self._props["panel_ids"] = {name: panel.html_id for name, panel in panels.items()}
+        self._props["legend_id"] = legend.html_id
         self._props["legends"] = dict(legends)

@@ -626,10 +626,10 @@ def test_new_elective_uses_the_full_screen_editor() -> None:
     assert "Save elective" in button_labels
     assert "Cancel" not in button_labels
     assert "New elective" in text
-    assert "Creating" in text
+    assert "Creating" not in text
     assert no_clinic.value is False
     assert repeatable.value is False
-    assert "Elective Rules" in text
+    assert "Rules by training level" in text
     assert "Not required program-wide" not in text
     # Rotation-level plus one per PGY rule cloned from the first configured
     # standalone elective (Geriatrics ships PGY1/PGY2 rules in the sample data).
@@ -808,7 +808,8 @@ def test_available_elective_can_be_grouped_one_way_with_clinic_and_fmed() -> Non
     assert len(grouping) == 2
     assert {"clinic", "fmed"} <= set(grouping[0].options)
     assert any(
-        "Clinic and FMED/Inpatient are one-way" in str(getattr(element, "_text", ""))
+        "Clinic or FMED/Inpatient block. Their other blocks can move freely."
+        in str(getattr(element, "_text", ""))
         for element in created
     )
 
@@ -1333,7 +1334,6 @@ def test_a_block_length_already_committed_is_not_offered_twice() -> None:
 
 def test_adding_a_year_to_a_standalone_elective_extends_its_eligible_years() -> None:
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     instance = sample_instance()
     saves: list = []
@@ -1353,11 +1353,7 @@ def test_adding_a_year_to_a_standalone_elective_extends_its_eligible_years() -> 
         and getattr(element, "_text", None) == "Available to PGY 3"
     )
     assert box.value is False
-    event = ValueChangeEventArguments(
-        sender=box, client=box.client, value=True, previous_value=False
-    )
-    for handler in list(box._change_handlers):
-        handler(event)
+    box.set_value(True)
 
     created = _created_since(before)
     _click(_button(created, "Save elective"))

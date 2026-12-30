@@ -61,8 +61,10 @@ class EditorGuard:
 def confirm_guarded_navigation(
     guard: EditorGuard | None,
     proceed: Callable[[], None],
+    *,
+    proceed_after_save: bool = True,
 ) -> None:
-    """Navigate immediately when clean, or resolve a dirty draft first."""
+    """Resolve a draft before navigation. Saving can itself close the editor."""
     if guard is None or guard.is_dirty is None or not guard.is_dirty():
         proceed()
         return
@@ -73,7 +75,7 @@ def confirm_guarded_navigation(
 
     def save_and_continue() -> None:
         saver = guard.save
-        if saver is not None and saver():
+        if saver is not None and saver() and proceed_after_save:
             proceed()
 
     confirm_close_editor(

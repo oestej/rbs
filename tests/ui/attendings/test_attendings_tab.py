@@ -172,6 +172,9 @@ def test_new_attending_form_is_limited_to_basic_schedule_details() -> None:
     assert numbers["Half-days per week"].value == 10
     assert numbers["Half-days per week"]._props.get("min") == 0
     assert numbers["Half-days per week"]._props.get("max") == 14
+    assert not inputs["Schedule start date"].visible
+    assert not inputs["Schedule end date"].visible
+    assert "Basic information" not in {getattr(e, "_text", None) for e in created}
     assert inputs["Schedule start date"]._props.get("disable") is True
     assert inputs["Schedule end date"]._props.get("disable") is True
     assert checkboxes["Use academic year start"].value is True
@@ -184,6 +187,7 @@ def test_new_attending_form_is_limited_to_basic_schedule_details() -> None:
     assert eligibility.value == []
     assert eligibility.options == {}
     assert eligibility._props.get("disable") is True
+    assert not eligibility.visible
 
     inputs["Full name"].value = "Ada Lovelace"
     add = next(
@@ -296,6 +300,77 @@ def test_attending_calendar_overrides_a_zero_baseline_with_the_assigned_count() 
         (Weekday.MONDAY, Session.MORNING)
     ]
     assert week.half_days[0].description == "Credentialing committee"
+
+
+def test_attending_details_offer_eligible_clinics_when_precepting_is_managed() -> None:
+    from nicegui import ui
+
+    instance = blank_instance()
+    site = instance.clinic_policy.sites[0].revised(
+        staffing_mode=ClinicStaffingMode.ATTENDING_MANAGED,
+    )
+    instance = instance.revised(clinic_policy=instance.clinic_policy.revised(sites=[site]))
+    saved = []
+    before = set(ui.context.client.elements)
+    _attending_form(
+        instance,
+        attending=None,
+        on_cancel=lambda: None,
+        on_save=lambda updated, _: saved.append(updated.attendings[0]),
+    )
+    controls = {e.props.get("label"): e for e in _created_elements(before)}
+    eligibility = controls["Eligible clinics"]
+    assert eligibility.visible and eligibility.enabled
+    assert eligibility.options == {site.id: site.name}
+    assert eligibility.value == []
+    controls["Full name"].value = "Ada Lovelace"
+    eligibility.value = [site.id]
+    _click(controls["Add attending"])
+    assert saved[0].eligible_clinic_ids == [site.id]
+
+
+def test_attending_schedule_dates_toggle_independently_and_preserve_drafts() -> None:
+    from nicegui import ui
+
+    instance = blank_instance()
+    first_day = instance.calendar.first_week_start
+    attending = Attending(
+        id="attending-001",
+        name="Ada Lovelace",
+        schedule_start_date=first_day + timedelta(days=7),
+    )
+    saved = []
+    guard = EditorGuard()
+    before = set(ui.context.client.elements)
+    _attending_form(
+        instance.revised(attendings=[attending]),
+        attending=attending,
+        on_cancel=lambda: None,
+        on_save=lambda updated, _: saved.append(updated.attendings[0]),
+        guard=guard,
+    )
+
+    created = _created_elements(before)
+    inputs = {e.props.get("label"): e for e in created if isinstance(e, ui.input)}
+    checks = {e.text: e for e in created if isinstance(e, ui.checkbox)}
+    start = inputs["Schedule start date"]
+    end = inputs["Schedule end date"]
+    assert start.visible and start.enabled
+    assert not end.visible and not end.enabled
+    assert not guard.is_dirty()
+
+    checks["Use academic year end"].value = False
+    end.value = (first_day + timedelta(days=90)).isoformat()
+    assert start.visible and end.visible and end.enabled and guard.is_dirty()
+    checks["Use academic year end"].value = True
+    assert not end.visible and not guard.is_dirty()
+    checks["Use academic year end"].value = False
+    checks["Use academic year start"].value = True
+    assert not start.visible and not start.enabled
+    assert end.visible and end.enabled and guard.is_dirty()
+    assert guard.save()
+    assert saved[0].schedule_start_date is None
+    assert saved[0].schedule_end_date == first_day + timedelta(days=90)
 
 
 def test_attending_form_saves_custom_dates_and_arbitrary_vacation_days() -> None:
@@ -477,6 +552,8 @@ def test_attending_form_saves_fixed_and_flexible_target_ranges() -> None:
     }
     assert len(target_types) == len(ATTENDING_WEEKLY_TARGET_WORK_TYPES)
     assert all(target.value == "none" for target in target_types.values())
+    assert not any(count.visible for count in target_minimums.values())
+    assert not any(count.visible for count in target_maximums.values())
     assert all(count._props.get("disable") is True for count in target_minimums.values())
     assert all(count._props.get("disable") is True for count in target_maximums.values())
     assert "Special/Other target type" not in target_types
@@ -484,9 +561,18 @@ def test_attending_form_saves_fixed_and_flexible_target_ranges() -> None:
         element._props.get("label") == "Minimum Attending Clinic days per week"
         for element in created
     )
-    target_types["Precepting Clinic target type"].value = "fixed"
-    target_minimums["Precepting Clinic minimum shifts per week"].value = 2
-    target_maximums["Precepting Clinic maximum shifts per week"].value = 3
+    mode = target_types["Precepting Clinic target type"]
+    minimum = target_minimums["Precepting Clinic minimum shifts per week"]
+    maximum = target_maximums["Precepting Clinic maximum shifts per week"]
+    mode.value = "flexible"
+    assert minimum.visible and maximum.visible and minimum.enabled and maximum.enabled
+    assert not target_minimums["Admin Time minimum shifts per week"].visible
+    minimum.value = 2
+    maximum.value = 3
+    mode.value = "none"
+    assert not minimum.visible and not maximum.visible
+    mode.value = "fixed"
+    assert minimum.visible and maximum.visible
     target_types["Admin Time target type"].value = "flexible"
     target_minimums["Admin Time minimum shifts per week"].value = 1
     target_maximums["Admin Time maximum shifts per week"].value = 2

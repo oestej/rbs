@@ -590,10 +590,26 @@
   letter-spacing: 0.01em;
 }
 
-.rbs-resident-form-section,
-.rbs-attending-form-section {
-  border: 1px solid var(--rbs-border-subtle);
-  background: var(--rbs-surface-subtle);
+.rbs-master-detail-panel > .rbs-editor-card:only-child {
+  flex: none;
+}
+
+.rbs-editor-header {
+  border-bottom: 1px solid var(--rbs-border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.rbs-editor-header > [role="heading"] {
+  flex: 1 1 14rem;
+}
+
+.rbs-editor-card > .rbs-section-tabs {
+  padding-inline: var(--rbs-space-2);
+  border-bottom: 1px solid var(--rbs-border);
+}
+
+.rbs-editor-card > .rbs-section-tabs .q-tab {
+  min-height: 40px;
 }
 
 .rbs-resident-summary,
@@ -695,10 +711,6 @@
 
 .rbs-resident-schedule-tabs .q-tab {
   min-height: 52px;
-}
-
-.rbs-attending-editor-tabs .q-tab {
-  padding-inline: var(--rbs-space-2);
 }
 
 .rbs-resident-schedule-panels {
@@ -1366,8 +1378,9 @@
 }
 
 .rbs-rotation-color-compact {
+  min-height: 56px;
   border: 1px solid var(--rbs-border);
-  background: var(--rbs-surface-subtle);
+  border-radius: var(--rbs-radius-sm);
 }
 
 .rbs-rotation-color-menu {
@@ -1490,6 +1503,11 @@
   min-width: 0;
 }
 
+/* Shared rules have their own save action. Keep a single draft in focus. */
+.rbs-elective-configuration:has(.rbs-editor-card) > .rbs-elective-overview {
+  display: none;
+}
+
 .rbs-elective-shared-summary {
   display: grid;
   grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
@@ -1534,11 +1552,41 @@
   font-size: var(--rbs-icon-md);
 }
 
-.rbs-rotation-editor-tabs {
-  padding-inline: var(--rbs-space-3);
-  border-bottom: 1px solid var(--rbs-border);
-  background: var(--rbs-surface-subtle);
-  color: var(--rbs-text-muted);
+.rbs-rotation-fields,
+.rbs-rotation-clinic-fields {
+  display: grid;
+  grid-template-columns: minmax(13rem, 2fr) minmax(0, 3fr);
+  gap: var(--rbs-space-4);
+}
+
+.rbs-rotation-clinic-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rbs-level-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.rbs-level-options {
+  border-top: 1px solid var(--rbs-border-subtle);
+}
+
+.rbs-level-options .nicegui-expansion-content {
+  gap: var(--rbs-space-5);
+}
+
+.rbs-block-mode-toggle {
+  max-width: 100%;
+}
+
+.rbs-block-mode-toggle .q-btn {
+  padding-inline: var(--rbs-space-2);
+}
+
+.rbs-block-config-row > .q-field {
+  flex: 1 0 8rem;
+  max-width: 100%;
 }
 
 .rbs-rotation-editor-panels,
@@ -1578,6 +1626,10 @@
   backdrop-filter: blur(8px);
 }
 
+.rbs-rotation-editor-actions:empty {
+  display: none;
+}
+
 .rbs-rotation-editor-subsection {
   border: 1px solid var(--rbs-border-subtle);
   background: var(--rbs-surface-subtle);
@@ -1603,11 +1655,6 @@
 
 .rbs-rotation-stat {
   border: 1px solid var(--rbs-border-subtle);
-  background: var(--rbs-surface-subtle);
-}
-
-.rbs-rotation-flags {
-  border: 1px solid var(--rbs-border);
   background: var(--rbs-surface-subtle);
 }
 
@@ -1670,24 +1717,53 @@
   max-width: 100%;
 }
 
+/* Fit the editor itself, including when a directory occupies part of the window. */
 .rbs-clinic-week-grid {
+  container-type: inline-size;
   display: grid;
-  width: 100%;
-  min-width: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto auto auto;
+  gap: var(--rbs-space-2);
   max-width: 100%;
-  grid-template-columns: repeat(7, minmax(7rem, 1fr));
-  gap: var(--rbs-space-3);
-  overflow-x: auto;
-  padding-bottom: var(--rbs-space-1);
 }
 
-.rbs-clinic-day {
-  border-color: var(--rbs-border);
-  background: var(--rbs-white);
+.rbs-clinic-editor-day {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  align-items: start;
+  padding: var(--rbs-space-2);
+  border: 1px solid var(--rbs-border);
+  border-radius: var(--rbs-radius-md);
+  background: var(--rbs-surface);
+}
+
+@container (max-width: 1024px) {
+  .rbs-clinic-editor-day {
+    grid-area: auto / 1 / auto / -1;
+    grid-template-rows: auto;
+    grid-template-columns: 7rem repeat(2, minmax(0, 1fr));
+    gap: var(--rbs-space-3);
+    border: 0;
+    border-top: 1px solid var(--rbs-border-subtle);
+    border-radius: 0;
+    padding-inline: 0;
+  }
+}
+
+@container (max-width: 520px) {
+  .rbs-clinic-editor-day {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9rem, 40%)), 1fr));
+    gap: var(--rbs-space-2);
+  }
+
+  .rbs-clinic-editor-day > .rbs-type-control-label {
+    grid-column: 1 / -1;
+  }
 }
 
 .rbs-clinic-half-day-summary {
-  min-height: 76px;
+  min-width: 0;
   border: 1px solid transparent;
   background: var(--rbs-surface-muted);
 }
@@ -1698,10 +1774,8 @@
 }
 
 .rbs-clinic-slot-site-summary {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--rbs-text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .rbs-academic-half-day {
@@ -1718,7 +1792,7 @@
 }
 
 .rbs-academic-day-label {
-  padding: 0.625rem var(--rbs-space-1);
+  padding-inline: var(--rbs-space-1);
   color: var(--rbs-text-muted);
   background: var(--rbs-academic-tint);
 }
@@ -1907,7 +1981,7 @@
 }
 
 .rbs-admin-half-days-field {
-  min-width: 16rem;
+  min-width: 0;
 }
 
 .rbs-clinic-block-config .q-field__control,
@@ -2363,16 +2437,10 @@
   }
 }
 
-.rbs-clinic-capacity-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(150px, 1fr));
-  gap: var(--rbs-space-2);
-  overflow-x: auto;
-  padding-bottom: var(--rbs-space-1);
-}
-
-.rbs-clinic-capacity-day {
-  background: var(--rbs-surface-subtle);
+.rbs-clinic-editor-panels .q-scrollarea__content,
+.rbs-fmed-rules-panels .q-scrollarea__content {
+  width: 100%;
+  min-width: 0;
 }
 
 @media (max-width: 1023px) {
@@ -2387,10 +2455,6 @@
 
   .rbs-rotation-summary-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .rbs-clinic-capacity-grid {
-    grid-template-columns: repeat(7, minmax(170px, 1fr));
   }
 
   .rbs-clinic-rules-grid {
@@ -2643,6 +2707,16 @@
 }
 
 @media (max-width: 600px) {
+  .rbs-allocation-fields,
+  .rbs-allocation-fields .q-field {
+    width: 100%;
+  }
+
+  .rbs-rotation-fields,
+  .rbs-rotation-clinic-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .rbs-elective-shared-summary {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--rbs-space-3);

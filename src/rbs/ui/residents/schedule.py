@@ -1402,7 +1402,7 @@ def _reveal_schedule_target(lane) -> None:
     ui.run_javascript(f"""(() => {{
         let attempts = 0;
         const reveal = () => {{
-            const lane = document.getElementById('c{lane.id}');
+            const lane = document.getElementById('{lane.html_id}');
             if (lane && lane.getClientRects().length) {{
                 lane.scrollIntoView({{block: 'center'}});
                 lane.focus({{preventScroll: true}});

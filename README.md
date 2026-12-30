@@ -7,10 +7,14 @@ browser workspace used for development. A hosted cloud version is in progress an
 
 ## Quick start
 
+Use [uv](https://docs.astral.sh/uv/) to sync the locked environment. If you
+previously installed RBS with pip, syncing the project `.venv` also removes
+the old `orjson` dependency. For the browser workspace, [NiceGUI 4](https://github.com/zauberzeug/nicegui/releases/tag/v4.0.0)
+raises the minimum versions of Chrome and Edge to 121 and Safari to 17.2.
+
 ```bash
-python -m venv .venv
+uv sync --frozen --extra dev
 source .venv/bin/activate
-pip install -e ".[dev]"
 
 rbs validate data/sample_input.json
 rbs schedule data/sample_input.json -o schedule.json

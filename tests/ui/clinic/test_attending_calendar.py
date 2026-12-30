@@ -327,6 +327,9 @@ def test_toggle_preserves_filters_and_workspace_and_exports_selected_view(
         "Clinic schedule"
     ))
     assert toggle.value == "residents"
+    rendered_ids = {element.html_id for element in elements}
+    assert set(toggle._props["panel_ids"].values()) <= rendered_ids
+    assert toggle._props["legend_id"] in rendered_ids
     toggle.set_value("attendings")
     assert session.clinic_schedule_view == "attendings"
     assert session.clinic_site == "maple" and session.show_past_clinic_weeks

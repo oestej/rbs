@@ -16,7 +16,14 @@ from rbs.models.resident import resident_display_sort_key
 from rbs.models.rotation import Rotation, rotation_display_sort_key
 from rbs.models.schedule import Schedule
 from rbs.ui import page_shells
-from rbs.ui.buttons import ICON_BUTTON_PROPS, SECONDARY_BUTTON_PROPS
+from rbs.ui.buttons import (
+    DESTRUCTIVE_ICON_BUTTON_PROPS,
+    ICON_BUTTON_PROPS,
+    PRIMARY_BUTTON_PROPS,
+    SECONDARY_BUTTON_PROPS,
+    TERTIARY_BUTTON_PROPS,
+    button_props,
+)
 from rbs.ui.case_ops import (
     add_resident_rotation_waiver,
     place_manual_clinic_block,
@@ -60,7 +67,9 @@ from rbs.ui.rotations.ops import (
 )
 from rbs.ui.rotations.widgets import (
     add_block_config,
+    clinic_week_day,
     clinic_week_editor,
+    clinic_week_grid,
     prerequisite_options,
     rotation_color_palette,
     set_block_vacation_allowed,
@@ -1816,7 +1825,7 @@ def _open_clinic_editor_dialog(
             )
         ),
     ):
-        action_label = "Edit Clinic" if original_id else "Add Clinic"
+        action_label = "Edit clinic" if original_id else "Add clinic"
         with ui.row().classes("rbs-clinic-editor-header w-full items-center gap-5 px-5 py-4"):
             clinic_heading = ui.label().classes(
                 "rbs-clinic-editor-title rbs-type-dialog-title whitespace-nowrap"
@@ -1828,26 +1837,11 @@ def _open_clinic_editor_dialog(
                     f"{action_label} · {str(name or '').strip() or 'Untitled clinic'}"
                 ),
             )
-            with (
-                page_shells.section_tabs()
-                .classes("rbs-clinic-editor-tabs") as editor_tabs
-            ):
-                details_tab = ui.tab("clinic_details", label="Details", icon="badge")
-                allocation_tab = ui.tab(
-                    "clinic_allocation",
-                    label="Allocation",
-                    icon="account_tree",
-                )
-                capacity_tab = ui.tab(
-                    "clinic_capacity",
-                    label="Staffing & capacity",
-                    icon="groups",
-                )
-                exceptions_tab = ui.tab(
-                    "clinic_exceptions",
-                    label="Exceptions",
-                    icon="event",
-                )
+            with page_shells.section_tabs().classes("rbs-clinic-editor-tabs") as editor_tabs:
+                details_tab = ui.tab("clinic_details", label="Details")
+                allocation_tab = ui.tab("clinic_allocation", label="Allocation")
+                capacity_tab = ui.tab("clinic_capacity", label="Staffing & capacity")
+                exceptions_tab = ui.tab("clinic_exceptions", label="Exceptions")
             editor_tab_by_name = {
                 "clinic_details": details_tab,
                 "clinic_allocation": allocation_tab,
@@ -1856,8 +1850,8 @@ def _open_clinic_editor_dialog(
             }
             ui.space()
             ui.button(icon="close", on_click=request_close).props(
-                "flat round dense aria-label='Close clinic editor'"
-            )
+                button_props(ICON_BUTTON_PROPS, "aria-label='Close clinic editor'")
+            ).tooltip("Close clinic editor")
         with (
             ui.tab_panels(editor_tabs, value=editor_tab_by_name.get(active_tab, details_tab))
             .props("animated")
@@ -1866,39 +1860,24 @@ def _open_clinic_editor_dialog(
             with ui.tab_panel(details_tab).classes("h-full p-0"):
                 with ui.scroll_area().classes("h-full w-full"):
                     with ui.column().classes("w-full gap-5 p-6"):
-                        with ui.column().classes("gap-1"):
-                            ui.label("Clinic details").classes("rbs-type-section-title")
-                            ui.label(
-                                "Set the user-facing name, then choose an institutional "
-                                "palette color or enter a custom hex value."
-                            ).classes("rbs-type-caption rbs-text-muted")
-                        with ui.row().classes("w-full items-end gap-4 flex-wrap"):
-                            name = (
-                                ui.input("Clinic name", value=str(draft["name"]))
-                                .props("outlined")
-                                .classes("min-w-72 flex-1")
-                            )
-                            with ui.column().classes("w-full sm:w-72"):
-                                rotation_color_palette(
-                                    draft,
-                                    instance.color_scheme.palette,
-                                    label="Schedule color",
-                                    compact=True,
-                                    allow_custom=True,
+                        with page_shells.editor_section("Clinic details"):
+                            with ui.row().classes("w-full items-center gap-4"):
+                                name = (
+                                    ui.input("Clinic name", value=str(draft["name"]))
+                                    .props("outlined")
+                                    .classes("w-full sm:flex-1 min-w-0")
                                 )
-
-                        name.bind_value(draft, "name", forward=_as_text)
-                        with ui.column().classes(
-                            "rbs-attending-form-section w-full gap-3 rounded p-4"
-                        ):
-                            ui.label("Staffing source").classes("rbs-type-section-title")
-                            ui.label(
-                                "Capacity-managed clinics use the capacity in "
-                                "their weekly schedule. At attending-managed clinics, the "
-                                "solve schedules attendings to precept, up to the weekly "
-                                "schedule's maximum for each half-day. Switching to "
-                                "capacity-managed clears eligibility and precepting work here."
-                            ).classes("rbs-type-caption rbs-text-muted")
+                                name.bind_value(draft, "name", forward=_as_text)
+                                with ui.column().classes("w-full sm:w-72"):
+                                    rotation_color_palette(
+                                        draft,
+                                        instance.color_scheme.palette,
+                                        label="Schedule color",
+                                        compact=True,
+                                        allow_custom=True,
+                                    )
+                        ui.separator()
+                        with page_shells.editor_section("Staffing source"):
                             staffing_mode = (
                                 ui.select(
                                     {
@@ -1909,15 +1888,17 @@ def _open_clinic_editor_dialog(
                                             "Attending-managed"
                                         ),
                                     },
-                                    value=str(
-                                        draft.get("staffing_mode")
-                                        or ClinicStaffingMode.CAPACITY_MANAGED.value
-                                    ),
+                                    value=draft["staffing_mode"],
                                     label="Clinic staffing",
                                 )
                                 .props("outlined options-dense")
                                 .classes("w-full md:w-80")
                             )
+                            staffing_help = ui.label().classes("rbs-type-body rbs-text-muted")
+                            staffing_warning = ui.label(
+                                "Saving as Capacity-managed clears eligibility "
+                                "and all precepting work at this clinic, including locked work."
+                            ).props("role=alert").classes("rbs-type-body rbs-text-danger")
 
             with ui.tab_panel(allocation_tab).classes("h-full p-0"):
                 with ui.scroll_area().classes("h-full w-full"):
@@ -1927,62 +1908,45 @@ def _open_clinic_editor_dialog(
             with ui.tab_panel(capacity_tab).classes("h-full p-0"):
                 with ui.scroll_area().classes("h-full w-full"):
                     with ui.column().classes("w-full gap-5 p-6"):
-                        with ui.row().classes("w-full items-end justify-between gap-5 flex-wrap"):
-                            with ui.column().classes("min-w-72 flex-1 gap-1"):
-                                ui.label("Clinic staffing and capacity").classes(
-                                    "rbs-type-section-title"
-                                )
-                                ui.label(
-                                    "Each maximum is attendings × capacity per attending."
-                                ).classes("rbs-type-caption rbs-text-muted")
-                            ratio = (
-                                ui.number(
-                                    "Capacity per attending",
-                                    value=int(draft["residents_per_attending"]),
-                                    min=1,
-                                    step=1,
-                                )
-                                .props("outlined")
-                                .classes("w-64")
-                            )
-                        attending_managed_panel = ui.column().classes("w-full gap-3")
-                        with attending_managed_panel:
-                            with ui.card().props("flat bordered").classes("w-full gap-3 p-4"):
-                                ui.label("Capacity comes from Attendings").classes(
-                                    "rbs-font-semibold"
-                                )
-                                ui.label(
-                                    "The solve schedules attendings to precept here, up to "
-                                    "each half-day's maximum below. Resident capacity is "
-                                    "the attendings scheduled times the capacity per "
-                                    "attending, after schedule dates, week-by-week work, "
-                                    "and vacation."
-                                ).classes("rbs-type-body rbs-text-muted")
-                                if original_id is not None:
-                                    if on_manage_attendings is not None:
-                                        ui.button(
-                                            "Manage attendings",
-                                            icon="groups",
-                                            on_click=manage_attendings,
-                                        ).props(SECONDARY_BUTTON_PROPS)
-                                else:
-                                    ui.label(
-                                        "Save this clinic before assigning attendings to it."
-                                    ).classes("rbs-type-caption rbs-text-muted")
-                        eligibility_panel = ui.column().classes("w-full gap-3")
-                        with eligibility_panel:
+                        with ui.row().classes("w-full items-center gap-2") as eligibility_panel:
                             eligible_attendings = ui.select(
                                 {person.id: person.name for person in instance.attendings},
                                 value=eligible_attending_ids, multiple=True, with_input=True,
                                 label="Eligible attendings",
-                            ).props("outlined use-chips options-dense").classes("w-full")
+                            ).props("outlined use-chips options-dense").classes(
+                                "w-full sm:flex-1 min-w-0"
+                            )
                             eligible_attendings.bind_value(eligibility, "attending_ids")
+                            if original_id is not None and on_manage_attendings is not None:
+                                ui.button(
+                                    "Manage attendings",
+                                    icon="groups",
+                                    on_click=manage_attendings,
+                                ).props(SECONDARY_BUTTON_PROPS)
                             ui.label(
-                                "Only selected attendings may be scheduled to precept here. "
+                                "Only selected attendings can be scheduled to precept here. "
                                 "Hand-entered and locked work may override eligibility."
-                            ).classes("rbs-type-caption rbs-text-muted")
-                        grid_caption = ui.label().classes("rbs-type-caption rbs-text-muted")
-                        capacity_refresh = _clinic_capacity_grid(draft)
+                            ).classes("w-full rbs-type-caption rbs-text-muted")
+                            if original_id is None:
+                                ui.label(
+                                    "Save the clinic before scheduling attending work."
+                                ).classes("rbs-type-caption rbs-text-muted")
+                        with page_shells.editor_section("Weekly staffing"):
+                            with ui.row().classes("w-full items-center gap-3"):
+                                ratio = (
+                                    ui.number(
+                                        "Capacity per attending",
+                                        value=int(draft["residents_per_attending"]),
+                                        min=1,
+                                        step=1,
+                                    )
+                                    .props("outlined")
+                                    .classes("w-full sm:w-64")
+                                )
+                                grid_caption = ui.label().classes(
+                                    "rbs-type-body rbs-text-muted w-full sm:flex-1"
+                                )
+                            capacity_refresh = _clinic_capacity_grid(draft)
 
             with ui.tab_panel(exceptions_tab).classes("h-full p-0"):
                 with ui.scroll_area().classes("h-full w-full"):
@@ -1995,16 +1959,27 @@ def _open_clinic_editor_dialog(
                         _clinic_site_closures_editor(draft, instance)
 
         def show_staffing_mode(capacity_managed: bool) -> None:
-            attending_managed_panel.set_visibility(not capacity_managed)
             eligibility_panel.set_visibility(not capacity_managed)
             if capacity_managed:
                 eligible_attendings.value = []
                 eligibility["attending_ids"] = []
-            grid_caption.set_text(
-                "Choose staffed half-days from Monday through Sunday."
+            staffing_help.set_text(
+                "Set the number of attendings and minimum residents for each half-day "
+                "in Staffing & capacity."
                 if capacity_managed
-                else "Choose the half-days attendings may precept here, and the most "
-                "who may precept at once."
+                else "Choose eligible attendings and set a precepting maximum for each "
+                "half-day in Staffing & capacity."
+            )
+            staffing_warning.set_visibility(
+                capacity_managed
+                and existing["staffing_mode"] == ClinicStaffingMode.ATTENDING_MANAGED.value
+            )
+            grid_caption.set_text(
+                "Select staffed half-days. Capacity equals the number of attendings "
+                "times the capacity per attending."
+                if capacity_managed
+                else "Set how many attendings may precept at once. Only scheduled "
+                "preceptors provide capacity."
             )
 
         def set_staffing_mode(event) -> None:
@@ -2028,7 +2003,7 @@ def _open_clinic_editor_dialog(
 
         ui.separator()
         with ui.row().classes("w-full justify-end gap-3 p-4"):
-            ui.button("Cancel", on_click=request_close).props("flat no-caps")
+            ui.button("Cancel", on_click=request_close).props(TERTIARY_BUTTON_PROPS)
 
             def save_clinic() -> bool:
                 try:
@@ -2059,7 +2034,7 @@ def _open_clinic_editor_dialog(
                 "Save clinic",
                 icon="save",
                 on_click=save_clinic,
-            ).props("unelevated no-caps")
+            ).props(PRIMARY_BUTTON_PROPS)
     initial_draft = deepcopy(draft)
     guard.is_dirty = lambda: (
         draft != initial_draft or sorted(eligibility["attending_ids"] or [])
@@ -2088,204 +2063,122 @@ def _clinic_owned_allocation_editor(draft: Draft, instance: SchedulerInput) -> N
         }
         rules.append(overall)
 
-    ui.label("Allocation rules").classes("rbs-type-section-title")
-    ui.label(
-        "Set this clinic's overall allocation, then add optional training-level or "
-        "resident overrides. A resident override takes precedence over its training "
-        "level, which takes precedence over the overall rule. Targets are normalized "
-        "across clinics."
-    ).classes("rbs-type-caption rbs-text-muted")
+    with page_shells.editor_section(
+        "Overall rule",
+        description=(
+            "Set this clinic’s share of each resident’s clinic sessions. "
+            "Targets are normalized across clinics."
+        ),
+    ):
+        _clinic_allocation_percent_inputs(overall)
 
-    with ui.card().props("flat bordered").classes("w-full gap-3 p-4"):
-        ui.label("Overall rule").classes("rbs-font-semibold")
-        _clinic_allocation_fraction_inputs(overall)
-
-    override_container = ui.column().classes("w-full gap-3")
-
-    def remove_rule(rule: Draft) -> None:
-        rules.remove(rule)
-        render_overrides()
-
-    def add_pgy_override() -> None:
-        if pgy_select.value is None:
-            ui.notify("Select a training level", type="warning")
+    def override_section(
+        field: str,
+        options: dict,
+        *,
+        title: str,
+        caption: str,
+        label: str,
+        action: str,
+    ) -> None:
+        if not options:
             return
-        pgy = int(pgy_select.value)
-        if any(rule.get("pgy") == pgy for rule in rules):
-            ui.notify(
-                f"{instance.training_level_name(pgy)} already has an override",
-                type="warning",
-            )
-            return
-        rules.append(
-            {
-                **overall,
-                "pgy": pgy,
-                "resident_id": None,
-            }
-        )
-        pgy_select.value = None
-        render_overrides()
 
-    def add_resident_override() -> None:
-        if resident_select.value is None:
-            ui.notify("Select a resident", type="warning")
-            return
-        resident_id = str(resident_select.value)
-        if any(rule.get("resident_id") == resident_id for rule in rules):
-            ui.notify("That resident already has an override", type="warning")
-            return
-        resident = next(item for item in instance.residents if item.id == resident_id)
-        base = next(
-            (rule for rule in rules if rule.get("pgy") == resident.pgy),
-            overall,
-        )
-        rules.append(
-            {
-                **base,
-                "pgy": None,
-                "resident_id": resident_id,
-            }
-        )
-        resident_select.value = None
-        render_overrides()
+        def add_rule() -> None:
+            key = selector.value
+            if key is None or key not in selector.options:
+                return
+            base = overall
+            if field == "resident_id":
+                pgy = instance.residents_by_id[key].pgy
+                base = next((rule for rule in rules if rule.get("pgy") == pgy), overall)
+            rules.append({**base, "pgy": None, "resident_id": None, field: key})
+            selector.value = None
+            render()
 
-    with ui.row().classes("w-full items-end gap-3 flex-wrap"):
-        pgy_select = (
-            ui.select(
-                instance.training_level_options,
-                value=None,
-                label="Training-level override",
-            )
-            .props("outlined options-dense clearable")
-            .classes("w-52")
-        )
-        ui.button(
-            "Add training-level override",
-            icon="add",
-            on_click=add_pgy_override,
-        ).props("outline no-caps")
-        resident_select = (
-            ui.select(
-                {
-                    resident.id: (f"{resident.name} · {instance.training_level_name(resident.pgy)}")
-                    for resident in sorted(instance.residents, key=resident_display_sort_key)
-                },
-                value=None,
-                label="Resident override",
-            )
-            .props("outlined options-dense clearable use-input")
-            .classes("min-w-72 flex-1")
-        )
-        ui.button(
-            "Add resident override",
-            icon="person_add",
-            on_click=add_resident_override,
-        ).props("outline no-caps")
+        def remove_rule(rule: Draft) -> None:
+            rules.remove(rule)
+            render()
 
-    def render_overrides() -> None:
-        override_container.clear()
-        with override_container:
-            pgy_rules = sorted(
-                (rule for rule in rules if rule.get("pgy") is not None),
-                key=lambda rule: instance.training_level_sort_key(int(rule["pgy"])),
-            )
-            resident_rules = sorted(
-                (rule for rule in rules if rule.get("resident_id") is not None),
-                key=lambda rule: resident_display_sort_key(
-                    instance.residents_by_id[str(rule["resident_id"])]
-                ),
-            )
-            if not pgy_rules and not resident_rules:
-                ui.label("No allocation overrides configured for this clinic.").classes(
-                    "rbs-type-body rbs-text-muted"
-                )
-            if pgy_rules:
-                ui.label("Training-level overrides").classes(
-                    "rbs-type-caption rbs-font-semibold uppercase"
-                )
-            for rule in pgy_rules:
-                with ui.card().props("flat bordered").classes("w-full gap-3 p-4"):
-                    with ui.row().classes("w-full items-center justify-between"):
-                        ui.label(instance.training_level_name(int(rule["pgy"]))).classes(
-                            "rbs-font-semibold"
+        def render() -> None:
+            scoped = {rule[field]: rule for rule in rules if rule.get(field) is not None}
+            expansion.set_text(f"{title} ({len(scoped)})")
+            selector.set_options({k: v for k, v in options.items() if k not in scoped})
+            add_row.set_visibility(bool(selector.options))
+            rows.clear()
+            with rows:
+                for key, display_name in options.items():
+                    if key not in scoped:
+                        continue
+                    rule = scoped[key]
+                    with ui.row().classes("w-full items-center gap-3"):
+                        ui.label(display_name).classes(
+                            "rbs-type-control-label w-full sm:flex-1 min-w-0 break-words"
                         )
-                        ui.button(
+                        _clinic_allocation_percent_inputs(rule)
+                        remove_label = f"Remove allocation override for {display_name}"
+                        remove = ui.button(
                             icon="delete_outline",
                             on_click=partial(remove_rule, rule),
-                        ).props("flat round dense color=negative")
-                    _clinic_allocation_fraction_inputs(rule)
-            if resident_rules:
-                ui.label("Resident overrides").classes(
-                    "rbs-type-caption rbs-font-semibold uppercase"
-                )
-            residents_by_id = instance.residents_by_id
-            for rule in resident_rules:
-                resident_id = str(rule["resident_id"])
-                resident = residents_by_id.get(resident_id)
-                label = (
-                    f"{resident.name} · {instance.training_level_name(resident.pgy)}"
-                    if resident is not None
-                    else resident_id
-                )
-                with ui.card().props("flat bordered").classes("w-full gap-3 p-4"):
-                    with ui.row().classes("w-full items-center justify-between"):
-                        ui.label(label).classes("rbs-font-semibold")
-                        ui.button(
-                            icon="delete_outline",
-                            on_click=partial(remove_rule, rule),
-                        ).props("flat round dense color=negative")
-                    _clinic_allocation_fraction_inputs(rule)
+                        ).props(DESTRUCTIVE_ICON_BUTTON_PROPS)
+                        remove.props["aria-label"] = remove_label
+                        remove.tooltip(remove_label)
 
-    render_overrides()
+        ui.separator()
+        with ui.expansion(
+            title,
+            caption=caption,
+            value=any(rule.get(field) is not None for rule in rules),
+        ).classes("w-full") as expansion:
+            with ui.column().classes("w-full gap-4 px-4 pb-4"):
+                with ui.row().classes("w-full items-center gap-3") as add_row:
+                    selector = (
+                        ui.select(options, label=label, with_input=True)
+                        .props("outlined dense options-dense clearable")
+                        .classes("w-full sm:w-72")
+                    )
+                    ui.button(action, icon="add", on_click=add_rule).props(
+                        SECONDARY_BUTTON_PROPS
+                    ).bind_enabled_from(selector, "value", backward=bool)
+                rows = ui.column().classes("w-full gap-3")
+            render()
+
+    override_section(
+        "pgy",
+        {pgy: instance.training_level_name(pgy) for pgy in instance.training_level_ids},
+        title="Training-level overrides",
+        caption="Replace the overall rule for a training level.",
+        label="Training level",
+        action="Add training-level override",
+    )
+    override_section(
+        "resident_id",
+        {
+            resident.id: f"{resident.name} · {instance.training_level_name(resident.pgy)}"
+            for resident in sorted(instance.residents, key=resident_display_sort_key)
+        },
+        title="Resident overrides",
+        caption="A resident’s rule takes priority over training-level and overall rules.",
+        label="Resident",
+        action="Add resident override",
+    )
 
 
 def _clinic_allocation_percent_inputs(rule: Draft) -> None:
     from nicegui import ui
 
-    with ui.row().classes("w-full items-end gap-3 flex-wrap"):
-        minimum = (
+    with ui.row().classes("rbs-allocation-fields items-center gap-3 max-w-full"):
+        for field, label, default in (
+            ("min_percent", "Minimum", 0),
+            ("target_percent", "Target", 0),
+            ("max_percent", "Maximum", 100),
+        ):
             ui.number(
-                "Minimum %",
-                value=int(rule.get("min_percent", 0)),
-                min=0,
-                max=100,
-                precision=0,
-                step=1,
+                label, value=int(rule.get(field, default)), min=0, max=100,
+                precision=0, step=1,
+            ).props("outlined dense suffix=%").classes("w-32").bind_value(
+                rule, field, forward=_as_int,
             )
-            .props("outlined suffix=%")
-            .classes("w-40")
-        )
-        target = (
-            ui.number(
-                "Target %",
-                value=int(rule.get("target_percent", 0)),
-                min=0,
-                max=100,
-                precision=0,
-                step=1,
-            )
-            .props("outlined suffix=%")
-            .classes("w-40")
-        )
-        maximum = (
-            ui.number(
-                "Maximum %",
-                value=int(rule.get("max_percent", 100)),
-                min=0,
-                max=100,
-                precision=0,
-                step=1,
-            )
-            .props("outlined suffix=%")
-            .classes("w-40")
-        )
-        minimum.bind_value(rule, "min_percent", forward=_as_int)
-        target.bind_value(rule, "target_percent", forward=_as_int)
-        maximum.bind_value(rule, "max_percent", forward=_as_int)
-
-
-_clinic_allocation_fraction_inputs = _clinic_allocation_percent_inputs
 
 
 def _clinic_capacity_grid(draft: Draft) -> Callable[[], None]:
@@ -2294,11 +2187,10 @@ def _clinic_capacity_grid(draft: Draft) -> Callable[[], None]:
     Returns a function that redraws the grid, for when the capacity per
     attending or the staffing source changes.
     """
-    from nicegui import ui
 
     capacity_week = (*WEEKDAYS_MF, Weekday.SATURDAY, Weekday.SUNDAY)
     maximum_labels: list[tuple[object, Weekday, Session]] = []
-    container = ui.element("div").classes("rbs-clinic-capacity-grid w-full")
+    container = clinic_week_grid()
 
     def attending_managed() -> bool:
         return str(draft.get("staffing_mode")) == ClinicStaffingMode.ATTENDING_MANAGED.value
@@ -2327,12 +2219,7 @@ def _clinic_capacity_grid(draft: Draft) -> Callable[[], None]:
         managed = attending_managed()
         with container:
             for weekday in capacity_week:
-                with (
-                    ui.card()
-                    .props("flat bordered")
-                    .classes("rbs-clinic-capacity-day min-w-0 gap-3 p-3")
-                ):
-                    ui.label(weekday.value.title()).classes("rbs-font-semibold")
+                with clinic_week_day(weekday):
                     for session in Session:
                         _clinic_capacity_half_day(
                             draft,
@@ -2362,12 +2249,14 @@ def _clinic_capacity_half_day(
     from nicegui import ui
 
     rule = by_time().get((weekday.value, session.value))
-    with ui.column().classes("w-full gap-2 rounded border p-2"):
+    with ui.column().classes("w-full gap-2") as half_day:
+        half_day.props["role"] = "group"
+        half_day.props["aria-label"] = f"{weekday.value.title()} {_SESSION_OPTIONS[session.value]}"
         enabled = ui.checkbox(
             _SESSION_OPTIONS[session.value],
             value=rule is not None,
         ).props("dense")
-        with ui.row().classes("w-full items-end gap-2"):
+        with ui.column().classes("w-full gap-2").bind_visibility_from(enabled, "value"):
             attendings = (
                 ui.number(
                     "Max attendings" if managed else "Attendings",
@@ -2376,7 +2265,7 @@ def _clinic_capacity_half_day(
                     step=1,
                 )
                 .props("outlined dense")
-                .classes("min-w-24 flex-1")
+                .classes("w-full")
             )
             minimum = (
                 ui.number(
@@ -2386,15 +2275,13 @@ def _clinic_capacity_half_day(
                     step=1,
                 )
                 .props("outlined dense")
-                .classes("min-w-28 flex-1")
+                .classes("w-full")
             )
             # Attending-managed seats follow the attendings scheduled, so
             # only capacity-managed clinics have a resident minimum.
             minimum.set_visibility(not managed)
-        maximum = ui.label().classes("rbs-type-caption rbs-text-muted")
-        maximum_labels.append((maximum, weekday, session))
-        attendings.set_enabled(rule is not None)
-        minimum.set_enabled(rule is not None)
+            maximum = ui.label().classes("rbs-type-caption rbs-text-muted")
+            maximum_labels.append((maximum, weekday, session))
 
         def toggle_half_day(event) -> None:
             rules = by_time()
@@ -2414,8 +2301,6 @@ def _clinic_capacity_half_day(
                     for item in draft["half_days"]
                     if (str(item["weekday"]), str(item["session"])) != key
                 ]
-            attendings.set_enabled(bool(event.value))
-            minimum.set_enabled(bool(event.value))
             refresh_maximums()
 
         def set_capacity_value(field: str, event) -> None:
@@ -2504,11 +2389,11 @@ def _clinic_capacity_overrides_editor(
                 with ui.column().classes("gap-0"):
                     ui.label("Specific-day capacity overrides").classes("rbs-type-section-title")
                     ui.label(
-                        "Replace one date and half-day's usual maximum attendings. Set it "
-                        "to zero so nobody precepts then."
+                        "Change the maximum attendings for one half-day. "
+                        "Set it to zero to prevent precepting."
                         if managed
-                        else "Replace one date and half-day's usual attending coverage and "
-                        "minimum. Set attendings to zero to make that half-day unavailable."
+                        else "Change staffing and minimum residents for one half-day. "
+                        "Set attendings to zero to make it unavailable."
                     ).classes("rbs-type-caption rbs-text-muted")
                 ui.button(
                     "Add capacity override",
@@ -2516,84 +2401,82 @@ def _clinic_capacity_overrides_editor(
                     on_click=add_override,
                 ).props(SECONDARY_BUTTON_PROPS)
 
-            if not overrides:
-                ui.label("No specific-day capacity overrides configured.").classes(
-                    "rbs-type-body rbs-text-muted"
-                )
             for index, override in enumerate(overrides):
-                with (
-                    ui.card()
-                    .props("flat bordered")
-                    .classes("rbs-clinic-capacity-override w-full p-4")
+                with ui.row().classes(
+                    "rbs-clinic-capacity-override w-full items-center gap-3"
                 ):
-                    with ui.row().classes("w-full items-end gap-3 flex-wrap"):
-                        override_date = (
-                            ui.input(
-                                "Override date",
-                                value=str(override.get("date") or ""),
-                            )
-                            .props(
-                                f"outlined type=date min={first_day.isoformat()} "
-                                f"max={last_day.isoformat()}"
-                            )
-                            .classes("w-52")
+                    override_date = (
+                        ui.input(
+                            "Override date",
+                            value=str(override.get("date") or ""),
                         )
-                        session = (
-                            ui.select(
-                                _SESSION_OPTIONS,
-                                value=str(override.get("session") or Session.MORNING.value),
-                                label="Override session",
-                            )
-                            .props("outlined options-dense")
-                            .classes("w-52")
+                        .props(
+                            f"outlined dense type=date min={first_day.isoformat()} "
+                            f"max={last_day.isoformat()}"
                         )
-                        attendings = (
-                            ui.number(
-                                "Override max attendings" if managed else "Override attendings",
-                                value=int(override.get("attendings") or 0),
-                                min=0,
-                                step=1,
-                            )
-                            .props("outlined")
-                            .classes("w-52")
+                        .classes("w-full sm:w-44")
+                    )
+                    session = (
+                        ui.select(
+                            _SESSION_OPTIONS,
+                            value=str(override.get("session") or Session.MORNING.value),
+                            label="Override session",
                         )
-                        minimum = (
-                            ui.number(
-                                "Override minimum residents",
-                                value=int(override.get("min_residents") or 0),
-                                min=0,
-                                step=1,
-                            )
-                            .props("outlined")
-                            .classes("w-60")
+                        .props("outlined dense options-dense")
+                        .classes("w-full sm:w-44")
+                    )
+                    attendings = (
+                        ui.number(
+                            "Override max attendings" if managed else "Override attendings",
+                            value=int(override.get("attendings") or 0),
+                            min=0,
+                            step=1,
                         )
-                        minimum.set_visibility(not managed)
-                        maximum = ui.label().classes("min-w-44 pb-3 rbs-type-body rbs-text-muted")
-                        maximum_labels.append((maximum, override))
-                        ui.button(
-                            icon="delete_outline",
-                            on_click=partial(
-                                _remove_index,
-                                overrides,
-                                index,
-                                render,
-                            ),
-                        ).props("flat round color=negative aria-label='Remove capacity override'")
+                        .props("outlined dense")
+                        .classes("w-full sm:w-44")
+                    )
+                    minimum = (
+                        ui.number(
+                            "Override minimum residents",
+                            value=int(override.get("min_residents") or 0),
+                            min=0,
+                            step=1,
+                        )
+                        .props("outlined dense")
+                        .classes("w-full sm:w-52")
+                    )
+                    minimum.set_visibility(not managed)
+                    maximum = ui.label().classes("rbs-type-secondary rbs-text-muted")
+                    maximum_labels.append((maximum, override))
+                    ui.button(
+                        icon="delete_outline",
+                        on_click=partial(
+                            _remove_index,
+                            overrides,
+                            index,
+                            render,
+                        ),
+                    ).props(
+                        button_props(
+                            DESTRUCTIVE_ICON_BUTTON_PROPS,
+                            "aria-label='Remove capacity override'",
+                        )
+                    ).tooltip("Remove capacity override")
 
-                        override_date.bind_value(override, "date", forward=_as_text)
-                        session.bind_value(override, "session", forward=_as_text)
+                    override_date.bind_value(override, "date", forward=_as_text)
+                    session.bind_value(override, "session", forward=_as_text)
 
-                        def set_override_number(
-                            field: str,
-                            event,
-                            *,
-                            item=override,
-                        ) -> None:
-                            item[field] = int(event.value or 0)
-                            refresh_maximums()
+                    def set_override_number(
+                        field: str,
+                        event,
+                        *,
+                        item=override,
+                    ) -> None:
+                        item[field] = int(event.value or 0)
+                        refresh_maximums()
 
-                        attendings.on_value_change(partial(set_override_number, "attendings"))
-                        minimum.on_value_change(partial(set_override_number, "min_residents"))
+                    attendings.on_value_change(partial(set_override_number, "attendings"))
+                    minimum.on_value_change(partial(set_override_number, "min_residents"))
         refresh_maximums()
 
     render()
@@ -2634,28 +2517,31 @@ def _clinic_site_closures_editor(draft: Draft, instance: SchedulerInput) -> None
                     "Add closure day",
                     icon="add",
                     on_click=add_closure,
-                ).props("outline no-caps")
-            if not closures:
-                ui.label("No closure days configured.").classes("rbs-type-body rbs-text-muted")
+                ).props(SECONDARY_BUTTON_PROPS)
             for index, closure in enumerate(closures):
-                with ui.row().classes("w-full items-end gap-3"):
+                with ui.row().classes("w-full items-center gap-3"):
                     closure_date = (
                         ui.input("Date", value=str(closure.get("date") or ""))
-                        .props("outlined type=date")
-                        .classes("w-52")
+                        .props("outlined dense type=date")
+                        .classes("w-full sm:w-44")
                     )
                     name = (
                         ui.input(
                             "Closure name",
                             value=str(closure.get("name") or ""),
                         )
-                        .props("outlined maxlength=120")
-                        .classes("flex-1")
+                        .props("outlined dense maxlength=120")
+                        .classes("flex-1 min-w-0")
                     )
                     ui.button(
                         icon="delete_outline",
                         on_click=partial(_remove_index, closures, index, render),
-                    ).props("flat round color=negative aria-label='Remove closure day'")
+                    ).props(
+                        button_props(
+                            DESTRUCTIVE_ICON_BUTTON_PROPS,
+                            "aria-label='Remove closure day'",
+                        )
+                    ).tooltip("Remove closure day")
                     closure_date.bind_value(closure, "date", forward=_as_text)
                     name.bind_value(closure, "name", forward=_as_text)
 
