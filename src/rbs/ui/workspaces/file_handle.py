@@ -20,6 +20,7 @@ Two constraints shape the implementation:
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 SAVE_SCRIPT = """
@@ -195,12 +196,36 @@ def workspace_filename(name: str, academic_year: str) -> str:
     return f"{slug or 'workspace'}.rbsc"
 
 
-def save_js_handler(url: str, filename: str, key: str, *, force_picker: bool = False) -> str:
-    """The click handler that runs in the browser, gesture intact."""
+def save_js_handler(
+    url: str,
+    filename: str,
+    key: str,
+    *,
+    force_picker: bool = False,
+    revision: int | None = None,
+) -> str:
+    """The click handler that runs in the browser, gesture intact.
+
+    When the triggering element carries updated ``data-rbs-save-*`` attributes,
+    they override the mount-time defaults so edits made without remounting the
+    header always fetch and acknowledge the current workspace revision.
+    """
     force = "true" if force_picker else "false"
+    rev_default = "null" if revision is None else str(int(revision))
     return (
-        "async () => { const outcome = await window.rbsSaveWorkspace("
-        f"{url!r}, {filename!r}, {key!r}, {force}); emit(outcome); }}"
+        "async (event) => { "
+        "const current = event && event.currentTarget; "
+        "const el = (current && current.dataset && current.dataset.rbsSaveUrl) ? current : "
+        "(event && event.target && event.target.closest "
+        "? event.target.closest('[data-rbs-save-url]') : null); "
+        f"const url = (el && el.dataset && el.dataset.rbsSaveUrl) || {json.dumps(url)}; "
+        "const filename = (el && el.dataset && el.dataset.rbsSaveFilename) || "
+        f"{json.dumps(filename)}; "
+        "const rawRev = el && el.dataset && el.dataset.rbsSaveRevision; "
+        f"const rev = rawRev !== undefined ? Number(rawRev) : {rev_default}; "
+        "const outcome = await window.rbsSaveWorkspace("
+        f"url, filename, {json.dumps(key)}, {force}); "
+        "emit(rev === null || Number.isNaN(rev) ? outcome : { outcome, revision: rev }); }"
     )
 
 

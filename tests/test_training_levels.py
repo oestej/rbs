@@ -246,3 +246,42 @@ def test_configured_training_levels_round_trip_through_workspace_storage(tmp_pat
     assert restored.training_level_label(4) == "Sports Medicine Fellow"
     assert restored.curriculum_for(4) == instance.curriculum_for(4)
     assert restored.training_level_ids == (4, 2, 1, 3)
+
+
+def test_remove_training_level_prunes_elective_options() -> None:
+    instance = add_training_level(
+        sample_instance(),
+        code="SMF",
+        label="Sports Medicine Fellow",
+    )
+    raw = instance.model_dump(mode="json")
+    derm = next(rotation for rotation in raw["rotations"] if rotation["id"] == "derm")
+    derm["pgy_rules"].append({"pgy": 4, "block_configs": [{"duration_weeks": 2}]})
+    icu = next(rotation for rotation in raw["rotations"] if rotation["id"] == "icu")
+    icu["pgy_rules"].append({"pgy": 4, "block_configs": [{"duration_weeks": 2}]})
+    elective = next(rotation for rotation in raw["rotations"] if rotation["id"] == "elective")
+    elective["pgy_rules"].append({"pgy": 4, "block_configs": [{"duration_weeks": 2}]})
+    raw["requirements"][-1]["blocks"] = [
+        {"rotation_id": "elective", "duration_weeks": 2, "count": 1}
+    ]
+    raw["electives"]["rotation_options"] = [
+        {
+            "rotation_id": "derm",
+            "eligible_pgys": [2, 4],
+            "eligible_block_sizes": [2],
+        },
+        {
+            "rotation_id": "icu",
+            "eligible_pgys": [4],
+            "eligible_block_sizes": [2],
+        },
+    ]
+    with_option = SchedulerInput.model_validate(raw)
+
+    removed = remove_training_level(with_option, 4)
+
+    assert 4 not in removed.training_level_ids
+    derm_option = removed.electives.option_for("derm")
+    assert derm_option is not None
+    assert derm_option.eligible_pgys == [2]
+    assert removed.electives.option_for("icu") is None

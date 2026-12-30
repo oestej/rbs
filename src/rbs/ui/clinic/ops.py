@@ -72,7 +72,7 @@ def replace_clinic(
                 week["half_days"] = [item for item in week["half_days"]
                                      if item.get("clinic_id") != clinic.id]
     _sync_clinic_allocation_view(policy)
-    _sync_clinic_closure_view(policy)
+    policy.pop("closure_days", None)
     return SchedulerInput.from_payload(raw)
 
 
@@ -110,7 +110,7 @@ def add_clinic(
         ]
     policy["sites"].append(added_raw)
     _sync_clinic_allocation_view(policy)
-    _sync_clinic_closure_view(policy)
+    policy.pop("closure_days", None)
     return SchedulerInput.from_payload(raw)
 
 
@@ -210,7 +210,7 @@ def remove_clinic(
         )["clinic_id"]
     _distribute_clinic_allocation_rules(policy)
     _remove_clinic_references(raw["rotations"], clinic_id)
-    _sync_clinic_closure_view(policy)
+    policy.pop("closure_days", None)
     return SchedulerInput.from_payload(raw)
 
 
@@ -277,24 +277,6 @@ def _distribute_clinic_allocation_rules(policy: Draft) -> None:
         site["allocation_rules"] = by_clinic.get(str(site["id"]), [])
 
 
-def _sync_clinic_closure_view(policy: Draft) -> None:
-    grouped: dict[str, Draft] = {}
-    for site in policy.get("sites", []):
-        for closure in site.get("closure_days", []):
-            closure_date = str(closure.get("date") or "")
-            if not closure_date:
-                continue
-            item = grouped.setdefault(
-                closure_date,
-                {"date": closure_date, "sites": [], "name": ""},
-            )
-            item["sites"].append(site["id"])
-            name = str(closure.get("name") or "").strip()
-            if name and name not in str(item["name"]).split(" / "):
-                item["name"] = " / ".join(filter(None, (str(item["name"]), name)))
-    policy["closure_days"] = list(grouped.values())
-
-
 def _remove_clinic_references(rotations: list[Draft], clinic_id: str) -> None:
     def repair(rule: Draft | None) -> None:
         if not isinstance(rule, dict):
@@ -316,6 +298,8 @@ def replace_clinic_closure_days(
 ) -> SchedulerInput:
     """Return a validated instance with replacement site-specific closure dates."""
     raw = instance.model_dump(mode="json")
+    for site in raw["clinic_policy"].get("sites", []):
+        site.pop("closure_days", None)
     raw["clinic_policy"]["closure_days"] = [
         closure.model_dump(mode="json") if isinstance(closure, ClinicClosureDay) else dict(closure)
         for closure in closure_days

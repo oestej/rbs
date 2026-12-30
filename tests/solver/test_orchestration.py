@@ -110,3 +110,58 @@ def test_budget_reserves_retry_and_bounds_diagnostics(monkeypatch):
     assert budget.search_deadline(attendings=True) == 108
     assert budget.first_attempt_deadline(108, fallback=True) == pytest.approx(105.6)
     assert budget.diagnostic_deadline() == 110
+
+
+def test_model_invalid_raises_runtime_error_not_unknown() -> None:
+    from ortools.sat.python import cp_model
+
+    with pytest.raises(RuntimeError, match="invalid"):
+        cp_sat._status(cp_model.MODEL_INVALID, cp_model)
+
+
+def test_budget_expired_reports_time_limit_and_is_not_working_draft(instance, monkeypatch) -> None:
+    from rbs.solver.failure_report import describe_solver_failure
+
+    def compile(*args, **kwargs):
+        raise BudgetExpired()
+
+    monkeypatch.setattr(cp_sat, "compile_problem", compile)
+    result = cp_sat.CpSatEngine()._solve_portfolio(
+        SolverProblem.from_instance(instance),
+        options=instance.solver,
+        reference_schedule=None,
+    )
+    assert result.meta.status is SolverStatus.UNKNOWN
+    assert not result.is_working_draft
+    report = describe_solver_failure(result)
+    assert report is not None
+    assert report.title == "No schedule found in time"
+
+
+def test_solve_passes_budget_deadline_to_decode_separate_from_search(
+    instance, monkeypatch
+) -> None:
+    problem = SolverProblem.from_instance(instance)
+    now = [100.0]
+    seen_deadlines: list[tuple[float, float]] = []
+    monkeypatch.setattr(cp_sat.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(cp_sat, "resolve_clinic_block_band", lambda *_: (0, 1, False))
+    monkeypatch.setattr(cp_sat, "_with_infeasibility_diagnostics", lambda i, o, s, r, **kw: s)
+    monkeypatch.setattr(
+        cp_sat,
+        "_complete_candidates",
+        lambda _i, cands, _f, **kw: cands[0],
+    )
+
+    def portfolio(self, instance, *, deadline, decode_deadline=None, **kwargs):
+        seen_deadlines.append((deadline, decode_deadline))
+        return _candidate(0)
+
+    monkeypatch.setattr(cp_sat.CpSatEngine, "_solve_portfolio", portfolio)
+    cp_sat.CpSatEngine().solve(
+        problem, options=instance.solver.revised(time_limit_seconds=10),
+    )
+    assert len(seen_deadlines) == 1
+    search_dl, decode_dl = seen_deadlines[0]
+    assert decode_dl == 110.0
+    assert search_dl <= decode_dl

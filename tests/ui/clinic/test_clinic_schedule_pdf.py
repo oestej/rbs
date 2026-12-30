@@ -152,3 +152,33 @@ def test_clinic_schedule_pdf_marks_full_closure_days() -> None:
     )
     assert "DEC 25" in text
     assert "Christmas - Closed" in text
+
+
+def test_clinic_schedule_pdf_normalizes_unicode_dashes_and_middle_dots() -> None:
+    instance, schedule, resident_a, _resident_b = _schedule_for_export()
+    sites = [
+        site.revised(name="Maple \u2014 North \u00b7 Clinic")
+        if site.id == "maple"
+        else site
+        for site in instance.clinic_policy.sites
+    ]
+    residents = [
+        resident.revised(name="Ada \u2013 Lovelace")
+        if resident.id == resident_a.id
+        else resident
+        for resident in instance.residents
+    ]
+    updated = instance.revised(
+        clinic_policy=instance.clinic_policy.revised(sites=sites),
+        residents=residents,
+    )
+
+    pdf = build_clinic_schedule_pdf(updated, schedule, site="maple")
+    text = "\n".join(
+        page.extract_text() or "" for page in PdfReader(BytesIO(pdf)).pages
+    )
+    assert "\u2013" not in text
+    assert "\u2014" not in text
+    assert "\u00b7" not in text
+    assert "Maple - North - Clinic" in text
+    assert "Ada - Lovelace" in text

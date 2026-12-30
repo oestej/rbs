@@ -1050,3 +1050,123 @@ def test_blank_instance_has_only_editable_workspace_scaffolding() -> None:
     assert instance.requirements[0].blocks == []
     assert len(instance.clinic_policy.sites) == 1
     assert instance.clinic_policy.sites[0].half_days == []
+
+
+def test_strict_model_revised_rejects_unknown_fields() -> None:
+    instance = blank_instance()
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        instance.revised(totally_unknown_field=123)
+
+
+def test_clinic_policy_revised_sites_preserves_closures_and_distinct_per_site_names() -> None:
+    from rbs.models.clinic import ClinicPolicy, ClinicSiteClosure
+    from rbs.ui.clinic.ops import replace_clinic
+
+    instance = sample_instance()
+    shared_date = instance.calendar.first_week_start
+    updated_sites = [
+        site.revised(
+            closure_days=[
+                *site.closure_days,
+                ClinicSiteClosure(date=shared_date, name="Maple Maintenance"),
+            ]
+        )
+        if site.id == "maple"
+        else site
+        for site in instance.clinic_policy.sites
+    ]
+    revised_policy = instance.clinic_policy.revised(sites=updated_sites)
+    assert any(
+        closure.date == shared_date and closure.name == "Maple Maintenance"
+        for closure in revised_policy.site("maple").closure_days
+    )
+    assert any(
+        closure.date == shared_date and "maple" in closure.sites
+        for closure in revised_policy.closure_days
+    )
+
+    # Distinct same-date closure names across two clinics must survive edits & round-trips.
+    with_maple = instance.revised(clinic_policy=revised_policy)
+    cedar = with_maple.clinic_policy.site("cedar")
+    cedar_with_closure = cedar.revised(
+        closure_days=[
+            *cedar.closure_days,
+            ClinicSiteClosure(date=shared_date, name="Cedar Retreat"),
+        ]
+    )
+    with_both = replace_clinic(with_maple, "cedar", cedar_with_closure)
+    round_tripped = SchedulerInput.model_validate(with_both.model_dump(mode="json"))
+
+    maple_closure = next(
+        c for c in round_tripped.clinic_policy.site("maple").closure_days if c.date == shared_date
+    )
+    cedar_closure = next(
+        c for c in round_tripped.clinic_policy.site("cedar").closure_days if c.date == shared_date
+    )
+    assert maple_closure.name == "Maple Maintenance"
+    assert cedar_closure.name == "Cedar Retreat"
+
+    # Unnormalized site IDs must align policy and site closure views.
+    raw_policy = blank_instance().clinic_policy.model_dump(mode="json")
+    raw_policy["sites"][0]["id"] = "Main-Site"
+    raw_policy["primary_site_id"] = "Main-Site"
+    raw_policy["allocation_rules"] = [{"clinic_id": "Main-Site", "target_percent": 100}]
+    raw_policy["closure_days"] = [
+        {"date": str(shared_date), "name": "Holiday", "sites": ["Main-Site"]}
+    ]
+    normalized_policy = ClinicPolicy.model_validate(raw_policy)
+    assert [c.date for c in normalized_policy.site("main_site").closure_days] == [shared_date]
+
+    # Malformed non-dict entries in closure_days / allocation_rules must fail validation.
+    bad_policy = blank_instance().clinic_policy.model_dump(mode="json")
+    bad_policy["closure_days"] = ["not-a-dict"]
+    with pytest.raises(ValidationError):
+        ClinicPolicy.model_validate(bad_policy)
+
+
+def test_locks_respect_resident_overrides_and_waivers() -> None:
+    from rbs.models.case_blocks import ResidentRotationOverride, ResidentRotationWaiver
+    from rbs.models.locks import LockedPlacement
+
+    instance = sample_instance()
+    pgy2_resident = next(resident for resident in instance.residents if resident.pgy == 2)
+    # PGY2 has 1x2-week derm; adding a 2-week derm override (replacing an elective)
+    # allows locking 4 weeks of derm.
+    with_override = instance.revised(
+        resident_rotation_overrides=[
+            ResidentRotationOverride(
+                resident_id=pgy2_resident.id,
+                rotation_id="derm",
+                duration_weeks=2,
+                replaces_rotation_id="elective",
+            )
+        ],
+        locks=[
+            LockedPlacement(
+                resident_id=pgy2_resident.id,
+                rotation_id="derm",
+                weeks=[1, 2, 3, 4],
+            )
+        ],
+    )
+    assert len(with_override.locks) == 1
+
+    # Waiving the sole 2-week derm block must reject locking that rotation.
+    with pytest.raises(ValidationError, match="has 0 weeks of derm"):
+        instance.revised(
+            resident_rotation_waivers=[
+                ResidentRotationWaiver(
+                    resident_id=pgy2_resident.id,
+                    rotation_id="derm",
+                    duration_weeks=2,
+                )
+            ],
+            locks=[
+                LockedPlacement(
+                    resident_id=pgy2_resident.id,
+                    rotation_id="derm",
+                    weeks=[1, 2],
+                )
+            ],
+        )

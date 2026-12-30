@@ -313,6 +313,16 @@ class ScheduleMeta(StrictModel):
     diagnostics: list[SolverDiagnostic] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
+_SOLVER_FAILURE_DIAGNOSTIC_CODES = frozenset(
+    {
+        "time_limit_exceeded",
+        "solve_interrupted",
+        "model_build_error",
+        "solver_error",
+    }
+)
+
+
 class Schedule(StrictModel):
     meta: ScheduleMeta
     assignments: list[Assignment] = Field(default_factory=list)
@@ -385,6 +395,11 @@ class Schedule(StrictModel):
         return (
             self.meta.status is SolverStatus.UNKNOWN
             and self.meta.solver_status is SolverStatus.UNKNOWN
+            and not self.meta.validation_errors
+            and not any(
+                diagnostic.code in _SOLVER_FAILURE_DIAGNOSTIC_CODES
+                for diagnostic in self.meta.diagnostics
+            )
         )
 
     @property

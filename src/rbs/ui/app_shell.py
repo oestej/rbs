@@ -92,6 +92,13 @@ def _mount_shell(session: WorkspaceSession) -> None:
     session.body.clear()
     session.panels.clear()
     session.navigation = None
+    session.download_chip = None
+    session.download_chip_tooltip = None
+    session.solve_chip = None
+    session.solve_chip_tooltip = None
+    session.solve_details_button = None
+    session.save_button = None
+    session.save_as_item = None
     workspace = _workspace_for_render(session)
     product_name = "RBS Desktop" if _document_io(session) is not None else "RBS"
     _set_nicegui_theme(session, _chrome_color_scheme(session, workspace))

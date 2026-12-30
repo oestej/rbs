@@ -46,6 +46,69 @@ class SolverIntegrityMixin:
                             )
                         occupied[key] = special
 
+    def _effective_resident_block_inventory(
+        self,
+        resident_id: str,
+        pgy: int,
+    ) -> tuple[dict[tuple[str, int], int], dict[int, int], dict[tuple[str, int], int]]:
+        """Effective per-resident block counts after overrides, waivers, and manual clinic."""
+        curriculum = self.curriculum_for(pgy)
+        replacements: dict[tuple[str, int], int] = {}
+        direct_counts: dict[tuple[str, int], int] = {}
+        elective_slot_counts: dict[int, int] = {}
+        elective_override_counts: dict[tuple[str, int], int] = {}
+
+        for manual in self.manual_clinic_blocks:
+            if manual.resident_id != resident_id:
+                continue
+            key = (manual.rotation_id, manual.duration_weeks)
+            direct_counts[key] = direct_counts.get(key, 0) + 1
+            if manual.replaces_rotation_id is not None:
+                rep_key = (manual.replaces_rotation_id, manual.duration_weeks)
+                replacements[rep_key] = replacements.get(rep_key, 0) + 1
+
+        for override in self.resident_rotation_overrides:
+            if override.resident_id != resident_id:
+                continue
+            key = (override.rotation_id, override.duration_weeks)
+            if override.elective:
+                elective_override_counts[key] = elective_override_counts.get(key, 0) + 1
+            else:
+                direct_counts[key] = direct_counts.get(key, 0) + 1
+            if override.replaces_rotation_id is not None:
+                rep_key = (override.replaces_rotation_id, override.duration_weeks)
+                replacements[rep_key] = replacements.get(rep_key, 0) + 1
+
+        waived: dict[tuple[str, int], int] = {}
+        for waiver in self.resident_rotation_waivers:
+            if waiver.resident_id != resident_id:
+                continue
+            key = (waiver.rotation_id, waiver.duration_weeks)
+            waived[key] = waived.get(key, 0) + 1
+
+        for block in curriculum.blocks:
+            key = (block.rotation_id, block.duration_weeks)
+            removed = replacements.get(key, 0) + waived.get(key, 0)
+            remaining = max(0, block.count - removed)
+            # Decrement tracked removals in case duplicate curriculum rows exist.
+            if removed:
+                used_rep = min(block.count, replacements.get(key, 0))
+                if used_rep:
+                    replacements[key] -= used_rep
+                used_waived = min(block.count - used_rep, waived.get(key, 0))
+                if used_waived:
+                    waived[key] -= used_waived
+            if remaining <= 0:
+                continue
+            if self.rotation(block.rotation_id).kind is RotationKind.ELECTIVE:
+                elective_slot_counts[block.duration_weeks] = (
+                    elective_slot_counts.get(block.duration_weeks, 0) + remaining
+                )
+            else:
+                direct_counts[key] = direct_counts.get(key, 0) + remaining
+
+        return direct_counts, elective_slot_counts, elective_override_counts
+
     def _check_locks(self, rotation_ids: set[str]) -> None:
         # Identical duplicate pins describe one placement, so collapse them
         # here instead of rejecting work the user already saved. A week pinned
@@ -57,6 +120,10 @@ class SolverIntegrityMixin:
         self.locks = deduped
         by_id = self.residents_by_id
         seen: dict[tuple[str, int], tuple[str, bool]] = {}
+        inventory_cache: dict[
+            str,
+            tuple[dict[tuple[str, int], int], dict[int, int], dict[tuple[str, int], int]],
+        ] = {}
         for lock in self.locks:
             if lock.resident_id not in by_id:
                 raise ValueError(f"lock references unknown resident {lock.resident_id!r}")
@@ -75,7 +142,21 @@ class SolverIntegrityMixin:
                     raise ValueError(
                         "a grouping-exempt lock must target a rotation required to stay grouped"
                     )
-            allowed = self.rotation_ids_for_pgy(resident.pgy)
+            inventory = inventory_cache.get(resident.id)
+            if inventory is None:
+                inventory = self._effective_resident_block_inventory(resident.id, resident.pgy)
+                inventory_cache[resident.id] = inventory
+            direct_counts, elective_slot_counts, elective_override_counts = inventory
+
+            allowed = set(self.rotation_ids_for_pgy(resident.pgy))
+            allowed.update(
+                rot_id for (rot_id, _duration), count in direct_counts.items() if count > 0
+            )
+            allowed.update(
+                rot_id
+                for (rot_id, _duration), count in elective_override_counts.items()
+                if count > 0
+            )
             if lock.rotation_id not in allowed:
                 raise ValueError(
                     f"lock: {self.training_level_label(resident.pgy, compact=True)} "
@@ -103,24 +184,50 @@ class SolverIntegrityMixin:
                     f"lock: {lock.rotation_id!r} is unavailable during blackout "
                     f"week(s) {blackout_overlap}"
                 )
-            available = self.available_weeks(
-                resident.pgy,
-                lock.rotation_id,
-                elective=lock.elective,
-            )
+            rotation = self.rotation(lock.rotation_id)
+            if lock.elective:
+                available = sum(
+                    duration * count
+                    for (rot_id, duration), count in elective_override_counts.items()
+                    if rot_id == lock.rotation_id and count > 0
+                )
+                block_durations = {
+                    duration
+                    for (rot_id, duration), count in elective_override_counts.items()
+                    if rot_id == lock.rotation_id and count > 0
+                }
+                if option is not None:
+                    for duration, count in elective_slot_counts.items():
+                        if (
+                            count > 0
+                            and option.allows(resident.pgy, duration)
+                            and rotation.allows_duration(duration, pgy=resident.pgy)
+                        ):
+                            available += duration * count
+                            block_durations.add(duration)
+                elif self.is_elective_fallback_rotation(lock.rotation_id, resident.pgy):
+                    for duration, count in elective_slot_counts.items():
+                        if count > 0 and rotation.allows_duration(duration, pgy=resident.pgy):
+                            available += duration * count
+                            block_durations.add(duration)
+            else:
+                available = sum(
+                    duration * count
+                    for (rot_id, duration), count in direct_counts.items()
+                    if rot_id == lock.rotation_id and count > 0
+                )
+                block_durations = {
+                    duration
+                    for (rot_id, duration), count in direct_counts.items()
+                    if rot_id == lock.rotation_id and count > 0
+                }
             if len(lock.weeks) > available:
                 raise ValueError(
                     f"lock: {resident.id} has {available} weeks of {lock.rotation_id}, "
                     f"but {len(lock.weeks)} weeks were locked"
                 )
-            rotation = self.rotation(lock.rotation_id)
             vacation_overlap = set(lock.weeks) & self.resident_scheduling_vacation_weeks(
                 resident.id
-            )
-            block_durations = self.block_durations_for_pgy(
-                resident.pgy,
-                lock.rotation_id,
-                elective=lock.elective,
             )
             if lock.exact_block:
                 duration = len(lock.weeks)

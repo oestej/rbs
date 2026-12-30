@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.instance import SolverConfig, SolverProblem
 from rbs.models.resident import Resident
 from rbs.models.schedule import Schedule, SolverDiagnostic
@@ -18,6 +19,7 @@ from rbs.solver.budget import BudgetExpired, check_deadline, remaining
 from rbs.solver.clinic_requirements import uncoverable_clinic_sessions
 from rbs.solver.core import constraints
 from rbs.solver.core.context import ModelBuildError, PlanningContext
+from rbs.solver.planning import effective_lock_rotation_id
 
 
 def explain_infeasibility(
@@ -93,8 +95,11 @@ def _locked_capacity_conflicts(problem: SolverProblem) -> list[SolverDiagnostic]
     """
     by_week_rotation: dict[tuple[int, str], set[str]] = defaultdict(set)
     for lock in problem.locks:
+        rotation_id = effective_lock_rotation_id(problem, lock)
+        if rotation_id == PLACEHOLDER_ELECTIVE_ID:
+            continue
         for week in lock.weeks:
-            by_week_rotation[week, lock.rotation_id].add(lock.resident_id)
+            by_week_rotation[week, rotation_id].add(lock.resident_id)
     residents = problem.residents_by_id
     diagnostics: list[SolverDiagnostic] = []
     # Group weeks that lock the same residents so one message covers one
@@ -190,6 +195,8 @@ def _locked_elective_repeats(problem: SolverProblem) -> list[SolverDiagnostic]:
     ignored, as are elective-fallback placements, which the repeat limit
     does not count.
     """
+    if getattr(problem, "use_placeholder_electives", False):
+        return []
     nonrepeatable = {
         option.rotation_id
         for option in problem.electives.rotation_options

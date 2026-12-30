@@ -113,7 +113,7 @@ class StoreWorkspaceMixin:
                 ),
             )
             workspace_id = int(cursor.lastrowid)
-        self.set_current(workspace_id)
+            self._set_current_in_tx(conn, workspace_id)
         return self.get(workspace_id)
 
     def save_instance(
@@ -315,13 +315,17 @@ class StoreWorkspaceMixin:
             if cursor.rowcount != 1:
                 raise WorkspaceConflictError("workspace changed before deletion")
             self._discard_unreferenced_catalog(conn, int(row["catalog_id"]))
-        current = self.current_id()
-        if current == workspace_id:
-            remaining = self.list()
-            if remaining:
-                self.set_current(remaining[0].id)
-            else:
-                self.set_current(None)
+            current_row = conn.execute(
+                "SELECT value FROM app_meta WHERE key = ?", (CURRENT_KEY,)
+            ).fetchone()
+            if current_row is not None and int(current_row["value"]) == workspace_id:
+                fallback = conn.execute(
+                    "SELECT id FROM workspaces ORDER BY updated_at DESC, id DESC LIMIT 1"
+                ).fetchone()
+                self._set_current_in_tx(
+                    conn,
+                    int(fallback["id"]) if fallback is not None else None,
+                )
 
     def current_id(self) -> int | None:
         with self.connect() as conn:
@@ -341,18 +345,32 @@ class StoreWorkspaceMixin:
         except KeyError:
             return None
 
+    def _set_current_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        workspace_id: int | None,
+    ) -> None:
+        if workspace_id is None:
+            conn.execute("DELETE FROM app_meta WHERE key = ?", (CURRENT_KEY,))
+            return
+        conn.execute(
+            """
+            INSERT INTO app_meta (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (CURRENT_KEY, str(workspace_id)),
+        )
+
     def set_current(self, workspace_id: int | None) -> None:
         with self.connect() as conn:
-            if workspace_id is None:
-                conn.execute("DELETE FROM app_meta WHERE key = ?", (CURRENT_KEY,))
-                return
-            conn.execute(
-                """
-                INSERT INTO app_meta (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                """,
-                (CURRENT_KEY, str(workspace_id)),
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            if workspace_id is not None:
+                exists = conn.execute(
+                    "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)
+                ).fetchone()
+                if exists is None:
+                    raise KeyError(workspace_id)
+            self._set_current_in_tx(conn, workspace_id)
 
     def _row_to_workspace(self, row: sqlite3.Row) -> Workspace:
         case = SchedulingCase.model_validate_json(row["instance_json"])

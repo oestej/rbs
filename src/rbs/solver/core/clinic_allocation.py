@@ -230,6 +230,69 @@ def assign_clinic_sites(
         ),
     )
 
+    # Honor clinic half-day minimum resident preferences before general target
+    # filling so capacity-managed minimums are satisfied wherever seats allow.
+    unassigned_by_half_day: dict[_SlotKey, list[_Candidate]] = defaultdict(list)
+    for candidate in unassigned:
+        unassigned_by_half_day[candidate.key].append(candidate)
+    for half_day, members in sorted(unassigned_by_half_day.items()):
+        calendar_day = members[0].calendar_day
+        session = members[0].slot.session
+        for clinic_id in policy.site_ids:
+            minimum = instance.clinic_min_capacity_on(clinic_id, calendar_day, session)
+            if minimum <= 0:
+                continue
+            current_residents = sum(
+                1
+                for candidate in candidates
+                if candidate.key == half_day and candidate.slot.site == clinic_id
+            )
+            while current_residents < minimum:
+                eligible = [
+                    candidate
+                    for candidate in members
+                    if candidate.slot.site is None
+                    and clinic_id in candidate.clinic_ids
+                    and under_capacity(clinic_id, candidate)
+                    and _under_allocation_max(
+                        policy,
+                        candidate.resident_id,
+                        candidate.pgy,
+                        clinic_id,
+                        len(by_resident[candidate.resident_id]),
+                        assigned_by_resident,
+                    )
+                ]
+                if not eligible:
+                    break
+                best = min(
+                    eligible,
+                    key=lambda candidate: _target_assignment_key(
+                        candidate,
+                        clinic_id,
+                        primary_clinic,
+                        policy,
+                        targets,
+                        filled,
+                        assigned_by_resident,
+                        assigned_by_resident_day,
+                        assigned_by_resident_week,
+                        weekly_by_clinic,
+                    ),
+                )
+                _assign(
+                    best,
+                    clinic_id,
+                    filled,
+                    assigned_by_resident,
+                    assigned_by_resident_day,
+                    assigned_by_resident_week,
+                    assigned_by_clinic,
+                    weekly_by_clinic,
+                )
+                _remove_identical(unassigned, best)
+                current_residents += 1
+
     # First satisfy every clinic's resident-level target. Choosing the
     # least-used week spreads assignments across the year; preferring weeks
     # with more primary-clinic demand smooths attending needs.

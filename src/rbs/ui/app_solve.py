@@ -126,9 +126,15 @@ async def _solve(session: WorkspaceSession) -> None:
         )
         draft_kept = bool(reference_schedule is not None and not ok)
         outcome = None if ok else _solver_outcome(schedule)
-        # A post-processed candidate which fails validation is useful evidence,
-        # but it is not a schedule the rest of the application should accept.
-        if not draft_kept and not schedule.meta.validation_errors:
+        # A post-processed candidate which fails validation, or an unsolved
+        # UNKNOWN timeout/interruption, is useful diagnostic evidence, but it
+        # is not a schedule or working draft the rest of the app should accept.
+        should_save = (
+            not draft_kept
+            and not schedule.meta.validation_errors
+            and (ok or schedule.meta.status is not SolverStatus.UNKNOWN)
+        )
+        if should_save:
             workspace = WorkspaceController(session.store).save_schedule(workspace, schedule)
         if ok and instance.lock_through_today:
             refreshed = refresh_locks_through_today(instance, schedule, today)
@@ -163,13 +169,13 @@ async def _solve(session: WorkspaceSession) -> None:
             )
         elif draft_kept:
             result_message += " · current draft kept"
-        elif schedule.meta.validation_errors:
+        elif not should_save:
             result_message += " · invalid result not saved"
         if outcome is not None:
             result_message = outcome.notification
             if draft_kept:
                 result_message += " · current draft kept"
-            elif schedule.meta.validation_errors:
+            elif not should_save:
                 result_message += " · result not saved"
             result_message += " · explanation opened"
         preserved = preserved_attending_work_issues(instance, schedule) if ok else ()

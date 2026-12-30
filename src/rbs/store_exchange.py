@@ -52,6 +52,7 @@ class StoreExchangeMixin:
     def export_rbsc(self) -> str:
         """Export every database-backed record as one versioned RBSC document."""
         with self.connect() as conn:
+            conn.execute("BEGIN")
             catalog_rows = conn.execute("SELECT * FROM catalogs ORDER BY id").fetchall()
             workspace_rows = conn.execute("SELECT * FROM workspaces ORDER BY id").fetchall()
             metadata_rows = conn.execute("SELECT key, value FROM app_meta ORDER BY key").fetchall()
@@ -296,8 +297,8 @@ class StoreExchangeMixin:
                     ),
                 )
                 created.append(int(cursor.lastrowid))
-        if created:
-            self.set_current(created[0])
+            if created:
+                self._set_current_in_tx(conn, created[0])
         return [self.get(workspace_id) for workspace_id in created]
 
     def export_bundle(self, workspace_id: int) -> str:

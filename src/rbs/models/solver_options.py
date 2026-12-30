@@ -20,6 +20,7 @@ class ObjectiveWeights(StrictModel):
     attending_sessions: int = Field(
         default=300,
         ge=0,
+        le=1_000_000,
         description=(
             "Attending half-day shifts to staff across the year: estimated at the "
             "primary clinic, and the precepting the solve schedules at "
@@ -29,6 +30,7 @@ class ObjectiveWeights(StrictModel):
     preferred_clinic_slots: int = Field(
         default=100,
         ge=0,
+        le=1_000_000,
         description=(
             "Penalty for one rotation block using a non-preferred allowed clinic half-day. "
             "A higher value honors preferred times more strongly; zero disables the goal."
@@ -37,6 +39,7 @@ class ObjectiveWeights(StrictModel):
     clinic_block_week_evenness: int = Field(
         default=20000,
         ge=0,
+        le=1_000_000,
         description=(
             "Spread of how many residents sit on a dedicated Clinic block each "
             "week, summed across every training level. This is the lever against weeks "
@@ -46,6 +49,7 @@ class ObjectiveWeights(StrictModel):
     clinic_kind_pgy_spread: int = Field(
         default=1000,
         ge=0,
+        le=1_000_000,
         description=(
             "Spread, within each training level, of residents on a dedicated Clinic block "
             "per week. Raising this stops one cohort's Clinic blocks bunching."
@@ -54,16 +58,19 @@ class ObjectiveWeights(StrictModel):
     within_week_evenness: int = Field(
         default=40,
         ge=0,
+        le=1_000_000,
         description="Spread of clinic load across the half-days inside one week.",
     )
     primary_site_week_evenness: int = Field(
         default=60,
         ge=0,
+        le=1_000_000,
         description="Spread of the primary clinic's attending count per week.",
     )
     session_pgy_mix: int = Field(
         default=0,
         ge=0,
+        le=1_000_000,
         description=(
             "Preference for mixing training years within a clinic session. Off by "
             "default: it adds a variable per session per year for a term worth a "

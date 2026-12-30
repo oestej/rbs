@@ -96,7 +96,21 @@ def _validate_rotation_groups(
                 and override.rotation_id in group.rotation_ids
                 and override.group_instance_id is not None
             }
+            waived_counts = {
+                rotation_id: sum(
+                    1
+                    for waiver in instance.resident_rotation_waivers
+                    if waiver.resident_id == resident.id and waiver.rotation_id == rotation_id
+                )
+                for rotation_id in group.rotation_ids
+            }
+            waived_instances = (
+                next(iter(waived_counts.values()))
+                if len(set(waived_counts.values())) == 1
+                else 0
+            )
             required_clusters = direct_count + len(linked_ids)
+            effective_required_clusters = max(0, direct_count - waived_instances) + len(linked_ids)
             by_rotation = {
                 rotation_id: [
                     assignment
@@ -111,10 +125,10 @@ def _validate_rotation_groups(
                 by_rotation,
             )
             exemptions = len(exempt_assignments)
-            if exemptions > required_clusters:
+            if exemptions > effective_required_clusters:
                 errors.append(
                     f"{resident.id} rotation group has {exemptions} grouping exemptions "
-                    f"but only {required_clusters} required instances"
+                    f"but only {effective_required_clusters} required instances"
                 )
                 continue
 
@@ -125,14 +139,6 @@ def _validate_rotation_groups(
                     if override.resident_id == resident.id
                     and override.rotation_id == rotation_id
                     and override.group_instance_id is None
-                )
-                for rotation_id in group.rotation_ids
-            }
-            waived_counts = {
-                rotation_id: sum(
-                    1
-                    for waiver in instance.resident_rotation_waivers
-                    if waiver.resident_id == resident.id and waiver.rotation_id == rotation_id
                 )
                 for rotation_id in group.rotation_ids
             }
@@ -161,7 +167,7 @@ def _validate_rotation_groups(
             )
             if not _can_select_disjoint_group_candidates(
                 candidates,
-                required_clusters - exemptions,
+                effective_required_clusters - exemptions,
             ):
                 labels = " + ".join(group.rotation_ids)
                 errors.append(

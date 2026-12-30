@@ -114,6 +114,7 @@ def validate_schedule(
         instance,
         schedule,
         errors,
+        warnings,
         successful=successful,
     )
     _validate_attending_work(

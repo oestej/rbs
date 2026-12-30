@@ -130,7 +130,64 @@ def remove_training_level(instance: SchedulerInput, pgy: int) -> SchedulerInput:
         for rule in raw["clinic_policy"].get("allocation_rules", [])
         if rule.get("pgy") is None or int(rule["pgy"]) != pgy
     ]
+    _prune_elective_options_for_removed_level(raw, pgy)
     return SchedulerInput.model_validate(raw)
+
+
+def _prune_elective_options_for_removed_level(raw: dict, pgy: int) -> None:
+    """Drop references to a removed training level from elective options."""
+    electives = raw.get("electives")
+    if not isinstance(electives, dict):
+        return
+    options = electives.get("rotation_options")
+    if not isinstance(options, list):
+        return
+
+    rotations_by_id = {rotation["id"]: rotation for rotation in raw.get("rotations", [])}
+    elective_pgys_by_duration: dict[int, set[int]] = {}
+    for curriculum in raw.get("requirements", []):
+        level = int(curriculum["pgy"])
+        for block in curriculum.get("blocks", []):
+            rotation = rotations_by_id.get(block["rotation_id"])
+            if rotation is not None and rotation.get("kind") == "elective":
+                elective_pgys_by_duration.setdefault(int(block["duration_weeks"]), set()).add(level)
+
+    pruned: list[dict] = []
+    for option in options:
+        remaining_pgys = [
+            int(level) for level in option.get("eligible_pgys", []) if int(level) != pgy
+        ]
+        if not remaining_pgys:
+            continue
+        rotation = rotations_by_id.get(option["rotation_id"])
+        if rotation is None:
+            continue
+        allowed_durations_by_pgy = {
+            int(rule["pgy"]): {int(cfg["duration_weeks"]) for cfg in rule.get("block_configs", [])}
+            for rule in rotation.get("pgy_rules", [])
+        }
+        remaining_sizes = [
+            int(size)
+            for size in option.get("eligible_block_sizes", [])
+            if (elective_pgys_by_duration.get(int(size), set()) & set(remaining_pgys))
+            and any(
+                int(size) in allowed_durations_by_pgy.get(level, set())
+                for level in remaining_pgys
+            )
+        ]
+        # Keep only PGYs that still have at least one matching block size.
+        remaining_pgys = [
+            level
+            for level in remaining_pgys
+            if any(size in allowed_durations_by_pgy.get(level, set()) for size in remaining_sizes)
+        ]
+        if not remaining_pgys or not remaining_sizes:
+            continue
+        updated = dict(option)
+        updated["eligible_pgys"] = remaining_pgys
+        updated["eligible_block_sizes"] = remaining_sizes
+        pruned.append(updated)
+    electives["rotation_options"] = pruned
 
 
 def _validated_identity(

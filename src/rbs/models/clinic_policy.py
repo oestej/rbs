@@ -62,6 +62,25 @@ class ClinicPolicy(StrictModel):
             raise ValueError("clinic closure dates must be unique")
         return sorted(closure_days, key=lambda closure: closure.date)
 
+    def revised(self, **updates: Any) -> ClinicPolicy:
+        """Revalidate edits while keeping derived policy views aligned with ``sites``."""
+        cls = type(self)
+        allowed = set(cls.model_fields) | {
+            field.alias for field in cls.model_fields.values() if field.alias is not None
+        }
+        unknown = {key: value for key, value in updates.items() if key not in allowed}
+        known_updates = {key: value for key, value in updates.items() if key in allowed}
+        draft = self.model_copy(update=known_updates) if known_updates else self
+        payload = draft.model_dump(mode="json")
+        if "sites" in known_updates:
+            if "closure_days" not in known_updates:
+                payload.pop("closure_days", None)
+            if "allocation_rules" not in known_updates:
+                payload.pop("allocation_rules", None)
+        if unknown:
+            payload.update(unknown)
+        return cls.model_validate(payload)
+
     @model_validator(mode="before")
     @classmethod
     def sync_derived_views(cls, value: Any) -> Any:
@@ -70,9 +89,9 @@ class ClinicPolicy(StrictModel):
         Site-authored allocation rules are hoisted to the policy level,
         missing overall allocation entries default to zero targets, and
         every rule is distributed back to its clinic. A top-level closure
-        list wins when present and is persisted under each clinic,
-        otherwise the aggregate is rebuilt from the sites — matching the
-        workspace editor, which maintains both views of the same data.
+        list wins when present and is persisted under each clinic without
+        clobbering distinct per-site closure names on round trips; otherwise
+        the aggregate is rebuilt from the sites.
         """
         if not isinstance(value, dict):
             return value
@@ -82,16 +101,27 @@ class ClinicPolicy(StrictModel):
             migrated["sites"] = [
                 site.model_dump(mode="json")
                 if isinstance(site, ClinicSiteConfig)
+                else dict(site)
+                if isinstance(site, dict)
                 else site
                 for site in raw_sites
             ]
         sites = migrated.get("sites", [])
-        site_ids = [str(site.get("id")) for site in sites if isinstance(site, dict)]
+
+        def _normalized_id(raw_id: Any) -> str:
+            if not isinstance(raw_id, str):
+                return str(raw_id)
+            return raw_id.strip().lower().replace("-", "_")
+
+        site_ids = [
+            _normalized_id(site.get("id")) for site in sites if isinstance(site, dict)
+        ]
 
         nested_rules: list[dict[str, Any]] = []
         for site in sites:
             if not isinstance(site, dict):
                 continue
+            site_key = _normalized_id(site.get("id"))
             for rule_value in site.get("allocation_rules") or []:
                 rule = (
                     rule_value.model_dump(mode="json")
@@ -102,26 +132,36 @@ class ClinicPolicy(StrictModel):
                 )
                 if rule is None:
                     continue
-                rule["clinic_id"] = str(site.get("id"))
+                rule["clinic_id"] = site_key
                 nested_rules.append(rule)
         if "allocation_rules" not in migrated and nested_rules:
             migrated["allocation_rules"] = nested_rules
+        top_rules = migrated.get("allocation_rules")
+        if isinstance(top_rules, list) and any(
+            not isinstance(rule, (dict, ClinicAllocationRule)) for rule in top_rules
+        ):
+            # Let Pydantic reject malformed non-dict entries cleanly.
+            return migrated
         raw_rules = [
             rule.model_dump(mode="json")
             if isinstance(rule, ClinicAllocationRule)
             else dict(rule)
-            for rule in migrated.get("allocation_rules") or []
-            if isinstance(rule, (dict, ClinicAllocationRule))
+            for rule in (top_rules or [])
         ]
         grouped_rules: dict[tuple[str, Any], list[dict[str, Any]]] = {}
         for rule in raw_rules:
-            scope = (
-                ("resident", str(rule["resident_id"]))
-                if rule.get("resident_id") is not None
-                else ("pgy", int(rule["pgy"]))
-                if rule.get("pgy") is not None
-                else ("overall", None)
-            )
+            if isinstance(rule.get("clinic_id"), str):
+                rule["clinic_id"] = _normalized_id(rule["clinic_id"])
+            raw_pgy = rule.get("pgy")
+            if rule.get("resident_id") is not None:
+                scope: tuple[str, Any] = ("resident", str(rule["resident_id"]))
+            elif raw_pgy is not None:
+                try:
+                    scope = ("pgy", int(raw_pgy))
+                except (TypeError, ValueError):
+                    return migrated
+            else:
+                scope = ("overall", None)
             grouped_rules.setdefault(scope, []).append(rule)
         for scope, rules in grouped_rules.items():
             if scope[0] != "overall":
@@ -149,10 +189,33 @@ class ClinicPolicy(StrictModel):
                 by_clinic[clinic_id].append(dict(rule))
         for site in sites:
             if isinstance(site, dict):
-                site["allocation_rules"] = by_clinic.get(str(site.get("id")), [])
+                site["allocation_rules"] = by_clinic.get(_normalized_id(site.get("id")), [])
 
         top_level = migrated.get("closure_days")
         if isinstance(top_level, list):
+            if any(
+                not isinstance(closure_value, (dict, ClinicClosureDay))
+                for closure_value in top_level
+            ):
+                # Let Pydantic reject malformed non-dict entries cleanly.
+                return migrated
+            existing_site_names: dict[tuple[str, str], str] = {}
+            for site in sites:
+                if not isinstance(site, dict):
+                    continue
+                site_key = _normalized_id(site.get("id"))
+                for existing in site.get("closure_days") or []:
+                    existing_dict = (
+                        existing.model_dump(mode="json")
+                        if hasattr(existing, "model_dump")
+                        else existing
+                    )
+                    if not isinstance(existing_dict, dict) or existing_dict.get("date") is None:
+                        continue
+                    existing_name = str(existing_dict.get("name") or "").strip()
+                    if existing_name:
+                        existing_site_names[(site_key, str(existing_dict["date"]))] = existing_name
+
             by_site: dict[str, list[dict[str, Any]]] = {
                 site_id: [] for site_id in site_ids
             }
@@ -162,35 +225,62 @@ class ClinicPolicy(StrictModel):
                     if isinstance(closure_value, ClinicClosureDay)
                     else closure_value
                 )
-                if not isinstance(closure, dict):
-                    continue
+                top_name = str(closure.get("name") or "")
+                top_name_parts = [part.strip() for part in top_name.split(" / ") if part.strip()]
+                closure_date = closure.get("date")
                 for site_id in closure.get("sites") or []:
                     normalized = normalize_clinic_site_ids([site_id])[0]
                     if normalized in by_site:
+                        existing_name = existing_site_names.get((normalized, str(closure_date)))
+                        # Preserve per-site closure names on round-trips when the
+                        # top-level label is the combined multi-site summary.
+                        chosen_name = (
+                            existing_name
+                            if existing_name
+                            and (
+                                existing_name in top_name_parts
+                                or (
+                                    len(top_name) == 120
+                                    and top_name.endswith("…")
+                                    and existing_name.startswith(top_name[:-1].split(" / ")[-1])
+                                )
+                            )
+                            else top_name
+                        )
                         by_site[normalized].append(
                             {
-                                "date": closure.get("date"),
-                                "name": closure.get("name", ""),
+                                "date": closure_date,
+                                "name": chosen_name,
                             }
                         )
             for site in sites:
                 if isinstance(site, dict):
-                    site["closure_days"] = by_site.get(str(site.get("id")), [])
-        else:
+                    site["closure_days"] = by_site.get(_normalized_id(site.get("id")), [])
+        elif top_level is None:
             grouped: dict[str, dict[str, Any]] = {}
             for site in sites:
                 if not isinstance(site, dict):
                     continue
-                for closure in site.get("closure_days") or []:
+                site_key = _normalized_id(site.get("id"))
+                for closure_value in site.get("closure_days") or []:
+                    closure = (
+                        closure_value.model_dump(mode="json")
+                        if hasattr(closure_value, "model_dump")
+                        else closure_value
+                    )
                     if not isinstance(closure, dict) or closure.get("date") is None:
                         continue
                     item = grouped.setdefault(
                         str(closure["date"]),
                         {"date": closure["date"], "sites": [], "name": ""},
                     )
-                    item["sites"].append(str(site.get("id")))
-                    if not item["name"] and closure.get("name"):
-                        item["name"] = closure["name"]
+                    item["sites"].append(site_key)
+                    name = str(closure.get("name") or "").strip()
+                    if name and name not in str(item["name"]).split(" / "):
+                        combined = " / ".join(filter(None, (str(item["name"]), name)))
+                        if len(combined) > 120:
+                            combined = combined[:119].rstrip() + "…"
+                        item["name"] = combined
             migrated["closure_days"] = list(grouped.values())
         return migrated
 

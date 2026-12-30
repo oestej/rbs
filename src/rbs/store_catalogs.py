@@ -29,7 +29,7 @@ class StoreCatalogMixin:
         if existing is not None:
             if not managed:
                 conn.execute(
-                    "UPDATE catalogs SET managed = 0 WHERE id = ?",
+                    "UPDATE catalogs SET managed = 0 WHERE id = ? AND managed != 0",
                     (existing["id"],),
                 )
             return int(existing["id"])
@@ -55,6 +55,7 @@ class StoreCatalogMixin:
 
     def save_catalog(self, name: str, catalog: ConstraintCatalog) -> CatalogRecord:
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             catalog_id = self._put_catalog(conn, name, catalog, managed=False)
         return self.get_catalog(catalog_id)
 

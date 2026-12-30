@@ -1405,3 +1405,127 @@ def test_the_header_actions_keep_state_and_solve_on_the_right(tmp_path) -> None:
     badges = [node for node in direct_children if node.__class__.__name__ == "Badge"]
     assert badges
     assert all(direct_children.index(badge) < direct_children.index(solve) for badge in badges)
+
+
+def test_header_save_close_and_settings_use_live_workspace_after_edits(tmp_path) -> None:
+    from nicegui import ui
+
+    from rbs.ui.app_shell import _mount_shell
+    from rbs.ui.app_status import _refresh_status_chips
+
+    session, store = _session(tmp_path)
+    session.header = ui.header()
+    session.body = ui.column()
+    session._render_tab = lambda *_a, **_k: None
+    session._refresh_status = _refresh_status_chips
+    before = set(ui.context.client.elements)
+
+    _mount_shell(session)
+    created = _created(before)
+
+    assert session.save_button is not None
+    assert session.save_as_item is not None
+    assert session.save_button._props["data-rbs-save-revision"] == "1"
+    assert "revision=1" in session.save_button._props["data-rbs-save-url"]
+
+    # Edit the workspace without remounting the header.
+    initial = store.get(session.workspace_id)
+    edited = session.persist_instance(
+        initial,
+        initial.instance.revised(lock_through_today=True),
+        refresh=False,
+    )
+    assert edited.workspace_revision == 2
+
+    # Save and Save as… must track revision 2, and acknowledging revision 2 must succeed.
+    assert session.save_button._props["data-rbs-save-revision"] == "2"
+    assert "revision=2" in session.save_button._props["data-rbs-save-url"]
+    assert session.save_as_item._props["data-rbs-save-revision"] == "2"
+    save_listener = next(
+        listener
+        for listener in session.save_button._event_listeners.values()
+        if listener.type == "click"
+    )
+    save_listener.handler(
+        SimpleNamespace(args={"outcome": "saved:updated.rbsc", "revision": 2})
+    )
+    assert store.get(edited.id).download_state is DownloadState.CURRENT
+
+    # Make another edit so the workspace has unsaved changes again, then click header Close.
+    edited2 = session.persist_instance(
+        store.get(edited.id),
+        edited.instance.revised(lock_through_today=False),
+        refresh=False,
+    )
+    assert edited2.workspace_revision == 3
+    assert edited2.has_unsaved_changes
+    close_button = next(
+        element
+        for element in created
+        if element.__class__.__name__ == "Button"
+        and element._props.get("label") == "Close"
+    )
+    before_close = set(ui.context.client.elements)
+    _click(close_button)
+    # Must open the unsaved-changes confirmation dialog rather than closing/crashing.
+    assert any(
+        element.__class__.__name__ == "Dialog" for element in _created(before_close)
+    )
+    assert store.list()
+
+    # Header Settings must open with the live snapshot rather than the mount-time one.
+    settings_button = next(
+        element
+        for element in created
+        if element.__class__.__name__ == "Button"
+        and element._props.get("label") == "Settings"
+    )
+    before_settings = set(ui.context.client.elements)
+    _click(settings_button)
+    assert any(
+        element.__class__.__name__ == "Dialog" for element in _created(before_settings)
+    )
+
+
+def test_solve_chip_appears_and_updates_tooltip_after_editing_a_solved_workspace(
+    tmp_path,
+) -> None:
+    from nicegui import ui
+
+    from rbs.catalog import blank_instance
+    from rbs.models.enums import SolverEngineName, SolverStatus
+    from rbs.models.schedule import Schedule, ScheduleMeta
+    from rbs.ui.app_status import _refresh_status_chips, _solve_chip
+
+    store = Store(tmp_path / "solved-chip.sqlite")
+    store.init()
+    instance = blank_instance()
+    solved = Schedule(
+        meta=ScheduleMeta(
+            academic_year=instance.academic_year,
+            engine=SolverEngineName.CP_SAT,
+            status=SolverStatus.OPTIMAL,
+            solver_status=SolverStatus.OPTIMAL,
+        )
+    )
+    workspace = store.create("Solved", instance, solved)
+    session = WorkspaceSession(store=store, workspace_id=workspace.id)
+
+    with ui.row():
+        _solve_chip(session, workspace)
+
+    # Mounted hidden when solved cleanly.
+    assert session.solve_chip is not None
+    assert session.solve_chip.visible is False
+    assert session.solve_chip_tooltip is not None
+
+    # After an input edit makes the schedule out of date, the chip must appear.
+    WorkspaceController(store).save_instance(
+        workspace,
+        workspace.instance.revised(use_placeholder_electives=True),
+    )
+    _refresh_status_chips(session)
+
+    assert session.solve_chip.visible is True
+    assert session.solve_chip.text == "Solver out of date"
+    assert session.solve_chip_tooltip._text == "Solution out of date"

@@ -219,16 +219,25 @@ def _validate_clinics(
     instance: SolverProblem,
     schedule: Schedule,
     errors: list[str],
+    warnings: list[str] | None = None,
     *,
     successful: bool,
 ) -> None:
     policy = instance.clinic_policy
-    has_manual_overrides = any(
-        assignment.manual_clinic_baselines
-        or any(slot.manual_override for slot in assignment.clinic_slots)
-        for assignment in schedule.assignments
-    )
-    enforce_planning_targets = successful and not has_manual_overrides
+    target_messages = warnings if warnings is not None else errors
+    manual_override_residents: set[str] = set()
+    manual_override_half_days: set[tuple[int, object, object]] = set()
+    manual_override_weeks: set[int] = set()
+    for assignment in schedule.assignments:
+        if assignment.manual_clinic_baselines:
+            manual_override_residents.add(assignment.resident_id)
+            manual_override_weeks.update(assignment.manual_clinic_baselines)
+        for slot in assignment.clinic_slots:
+            if slot.manual_override:
+                manual_override_residents.add(assignment.resident_id)
+                weeks = [slot.week] if slot.week is not None else assignment.weeks
+                for week in weeks:
+                    manual_override_half_days.add((week, slot.weekday, slot.session))
     filled: dict[tuple[str, int, object, object], int] = defaultdict(int)
     inpatient_concurrent: dict[tuple[str, int, object, object], set[str]] = defaultdict(set)
     by_resident: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -301,8 +310,10 @@ def _validate_clinics(
                         session,
                     )
                     if (
-                        not enforce_planning_targets
+                        not successful
                         or minimum <= 0
+                        or week in manual_override_weeks
+                        or (week, weekday, session) in manual_override_half_days
                         or instance.is_academic_half_day(
                             week,
                             weekday,
@@ -317,14 +328,14 @@ def _validate_clinics(
                         session,
                     ]
                     if count < minimum:
-                        errors.append(
+                        target_messages.append(
                             f"{clinic.name} below minimum capacity: week {week} "
                             f"{weekday.value} {session.value} "
                             f"({count} residents; min {minimum})"
                         )
 
     for resident_id, counts in by_resident.items():
-        if not enforce_planning_targets:
+        if not successful or resident_id in manual_override_residents:
             continue
         total = sum(counts.values())
         if total <= 0:
@@ -340,12 +351,12 @@ def _validate_clinics(
             minimum = ceil(rule.min_percent * total / 100.0 - 1e-9)
             maximum = floor(rule.max_percent * total / 100.0 + 1e-9)
             if count < minimum:
-                errors.append(
+                target_messages.append(
                     f"{resident_id} has {count}/{total} clinic sessions at "
                     f"{policy.site_name(rule.clinic_id)}; minimum is {minimum}"
                 )
             if count > maximum:
-                errors.append(
+                target_messages.append(
                     f"{resident_id} has {count}/{total} clinic sessions at "
                     f"{policy.site_name(rule.clinic_id)}; maximum is {maximum}"
                 )
