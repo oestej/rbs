@@ -107,7 +107,7 @@ def render_residents_tab(
         "Residents",
         subtitle="Manage resident details, time off, preferences, and schedules.",
     ):
-        with master_detail.split(detail_selected=selected_resident_id is not None) as split:
+        with master_detail.split(detail_selected=selected is not None or creating) as split:
             select_directory = _resident_directory(
                 instance,
                 selected_resident_id=selected_resident_id,
@@ -138,33 +138,16 @@ def _resident_directory(
     selected_resident_id: str | None,
     on_select: SelectResident,
 ) -> Callable[[str | None], None]:
-    from nicegui import ui
-
-    elements = master_detail.directory(
-        "Resident directory",
-        search_label="Search residents",
-        search_placeholder="Name or training year",
-        action_label="New resident",
-        action_icon="person_add",
-        on_action=partial(on_select, NEW_RESIDENT_ID),
-    )
-    search = elements.search
-    directory = elements.body
     items = {}
 
     def select(resident_id: str | None) -> None:
         nonlocal selected_resident_id
         selected_resident_id = resident_id
         for item_id, item in items.items():
-            item.classes(
-                remove="rbs-master-selected",
-                add=master_detail.selected_class(item_id == resident_id),
-            )
+            master_detail.mark_selected(item, item_id == resident_id)
 
-    def render_directory() -> None:
-        directory.clear()
+    def render_results(query: str) -> None:
         items.clear()
-        query = str(search.value or "").strip().casefold()
         filtered = [
             resident
             for resident in instance.residents
@@ -179,32 +162,37 @@ def _resident_directory(
             or query in f"pgy {resident.pgy}"
             or query in f"year {resident.pgy}"
         ]
-        with directory:
-            if not filtered:
-                master_detail.empty_directory(
-                    icon="person_search",
-                    title="No matching residents",
-                    description="Try a different name or year.",
-                )
-                return
-            grouped: dict[int, list[Resident]] = {}
-            for resident in filtered:
-                grouped.setdefault(resident.pgy, []).append(resident)
-            for pgy in sorted(grouped, key=instance.training_level_sort_key):
-                master_detail.directory_heading(
-                    instance.training_level_label(pgy, compact=True),
-                    len(grouped[pgy]),
-                )
-                with ui.list().props("separator").classes("w-full"):
-                    for resident in sorted(grouped[pgy], key=resident_display_sort_key):
-                        items[resident.id] = _resident_list_item(
-                            resident,
-                            selected_resident_id,
-                            on_select,
-                        )
+        if not filtered:
+            master_detail.no_matches("residents", "Try a different name or training level.")
+            return
+        grouped: dict[int, list[Resident]] = {}
+        for resident in filtered:
+            grouped.setdefault(resident.pgy, []).append(resident)
+        for pgy in sorted(grouped, key=instance.training_level_sort_key):
+            with master_detail.directory_group(
+                instance.training_level_label(pgy, compact=True),
+                len(grouped[pgy]),
+            ):
+                for resident in sorted(grouped[pgy], key=resident_display_sort_key):
+                    items[resident.id] = _resident_list_item(
+                        resident,
+                        selected_resident_id,
+                        on_select,
+                    )
 
-    search.on_value_change(lambda: render_directory())
-    render_directory()
+    master_detail.directory(
+        "Resident directory",
+        search_label="Search residents",
+        search_placeholder="Name or training level",
+        action_label="New resident",
+        action_icon="person_add",
+        on_action=partial(on_select, NEW_RESIDENT_ID),
+        render_results=render_results,
+        empty_message=None if instance.residents else (
+            "No residents yet",
+            "Add a resident to set their training level and time off.",
+        ),
+    )
     return select
 
 
@@ -216,11 +204,11 @@ def _resident_list_item(
     vacation_label = _vacation_week_count_label(len(resident.vacation_weeks))
     day_label = _individual_day_count_label(len(resident.days_off))
     return master_detail.person_directory_item(
+        "resident",
         resident.name,
         f"{vacation_label} · {day_label}",
         selected=resident.id == selected_resident_id,
         on_click=partial(on_select, resident.id),
-        render_avatar=partial(_resident_avatar, resident.name),
     )
 
 
@@ -331,30 +319,15 @@ def _resident_view(
     from nicegui import ui
 
     with ui.column().classes("w-full gap-4"):
-        with master_detail.detail_card():
-            with ui.row().classes("rbs-resident-summary w-full items-center gap-4 p-4"):
-                _resident_avatar(resident.name)
-                with ui.column().classes("gap-0"):
-                    ui.label(resident.name).classes("rbs-type-dialog-title")
-                    ui.label(
-                        f"{instance.training_level_label(resident.pgy)} · "
-                        f"{_vacation_week_count_label(len(resident.vacation_weeks))} · "
-                        f"{_individual_day_count_label(len(resident.days_off))}"
-                    ).classes("rbs-type-body rbs-text-muted")
-                ui.space()
-                ui.button("Edit info/time off", icon="edit", on_click=on_edit).props(
-                    SECONDARY_BUTTON_PROPS
-                )
-                with ui.button(
-                    icon="arrow_back",
-                    on_click=partial(on_select, None),
-                ).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Back to resident directory'",
-                    )
-                ):
-                    ui.tooltip("Back to resident directory")
+        master_detail.person_summary(
+            "resident",
+            resident.name,
+            f"{instance.training_level_label(resident.pgy)} · "
+            f"{_vacation_week_count_label(len(resident.vacation_weeks))} · "
+            f"{_individual_day_count_label(len(resident.days_off))}",
+            on_edit=on_edit,
+            on_back=partial(on_select, None),
+        )
         _resident_schedule_workspace(
             instance,
             schedule,
@@ -516,21 +489,6 @@ def _empty_resident_detail(missing_id: str | None) -> None:
         title=title,
         description=description,
     )
-
-
-def _resident_initials(name: str) -> str:
-    parts = [part for part in name.split() if part]
-    if not parts:
-        return "?"
-    return "".join(part[0].upper() for part in parts[:2])
-
-
-def _resident_avatar(name: str, *, large: bool = False) -> None:
-    from nicegui import ui
-
-    classes = "rbs-resident-avatar rbs-resident-avatar-large" if large else "rbs-resident-avatar"
-    with ui.avatar(color=None).classes(classes):
-        ui.label(_resident_initials(name)).classes("rbs-resident-initials")
 
 
 def _week_count_label(count: int) -> str:

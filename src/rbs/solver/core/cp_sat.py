@@ -557,6 +557,19 @@ def _with_attending_work(
         instance, schedule, facts, cp_model,
         num_workers=options.num_workers, deadline=deadline,
     )
+    if result.unfinished_weeks:
+        count = len(result.unfinished_weeks)
+        message = (
+            f"Solve time ran out with {count} attending "
+            f"{'week' if count == 1 else 'weeks'} unfinished. Increase the time limit and retry."
+        )
+        return empty_schedule(
+            instance,
+            engine=schedule.meta.engine,
+            status=SolverStatus.UNKNOWN,
+            notes=[message],
+            diagnostics=[SolverDiagnostic(code="time_limit_exceeded", message=message)],
+        )
     notes = [
         *schedule.meta.notes,
         (

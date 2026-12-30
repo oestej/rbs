@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date
 
 from pydantic import ValidationError
@@ -20,6 +21,7 @@ from rbs.models.workspace import Workspace
 from rbs.repository import WorkspaceRepository
 from rbs.solver.validation import validate_schedule_or_raise
 from rbs.ui import page_shells
+from rbs.ui.buttons import PRIMARY_BUTTON_PROPS, SECONDARY_BUTTON_PROPS, TERTIARY_BUTTON_PROPS
 from rbs.ui.deferred_sections import defer_sections
 from rbs.ui.locks import THROUGH_TODAY_SOURCE, set_lock_through_today
 from rbs.ui.settings.color_scheme import replace_color_scheme
@@ -50,37 +52,18 @@ def _settings_tab(
     can_preload: Callable[[], bool] | None = None,
     is_active: Callable[[], bool] | None = None,
 ) -> None:
-    from nicegui import ui
-
     with page_shells.configuration(
         "Configuration",
         subtitle="Configure scheduling behavior, training levels, and solver options.",
-        max_width="max-w-4xl",
     ):
-        with (
-            ui.tabs()
-            .props("dense no-caps align=left")
-            .classes("rbs-configuration-tabs w-full") as tabs
-        ):
-            general_tab = ui.tab("settings_general", label="General")
-            training_levels_tab = ui.tab(
-                "settings_training_levels",
-                label="Training levels",
-            )
-            advanced_tab = ui.tab("settings_advanced", label="Advanced")
-        sections = {
-            "settings_general": general_tab,
-            "settings_training_levels": training_levels_tab,
-            "settings_advanced": advanced_tab,
-        }
-        panels = {}
-        with (
-            ui.tab_panels(tabs, value=sections.get(active_section, general_tab))
-            .props("animated")
-            .classes("rbs-configuration-panels w-full")
-        ):
-            for name, tab in sections.items():
-                panels[name] = ui.tab_panel(tab).classes("p-0 pt-4")
+        tabs, panels = page_shells.configuration_sections(
+            {
+                "settings_general": "General",
+                "settings_training_levels": "Training levels",
+                "settings_advanced": "Advanced",
+            },
+            active_section=active_section,
+        )
 
         def render_section(name: str) -> None:
             if name == "settings_general":
@@ -113,6 +96,17 @@ def _settings_tab(
             can_preload=can_preload,
             is_active=is_active,
         )
+
+
+@contextmanager
+def _settings_card(title: str, icon: str) -> Iterator[None]:
+    from nicegui import ui
+
+    with ui.card().props("flat bordered").classes("rbs-settings-card w-full min-w-0 gap-3 p-5"):
+        with ui.row().classes("items-center gap-2 no-wrap"):
+            ui.icon(icon).classes("rbs-icon-md rbs-text-primary").props("aria-hidden=true")
+            ui.label(title).classes("rbs-type-section-title").props("role=heading aria-level=2")
+        yield
 
 
 def _general_settings(
@@ -267,73 +261,56 @@ def _general_settings(
         else:
             redraw()
 
-    with ui.column().classes("w-full gap-4"):
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Annual calendar").classes("rbs-type-section-title")
-                week_start = ui.select(
-                    {
-                        day.isoformat(): day.strftime("%a %b %d, %Y")
-                        for day in start_options
-                    },
-                    value=current_start.isoformat(),
-                    label="Annual calendar start date",
-                    on_change=change_week_start,
-                ).props("outlined").classes("w-full sm:w-64")
-                ui.label(
-                    "Week 1 begins on the selected Monday. Dates you entered keep "
-                    "their calendar dates while week numbers re-map around the new start."
-                ).classes("rbs-type-body rbs-text-muted")
-        if settings_io is not None:
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.button(
-                    "Save settings",
-                    icon="download",
-                    on_click=save_application_settings,
-                ).props("outline no-caps")
-                ui.button(
-                    "Load settings",
-                    icon="upload_file",
-                    on_click=load_application_settings,
-                ).props("outline no-caps")
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Automatic schedule locking").classes("rbs-type-section-title")
-                ui.checkbox(
-                    "Automatically lock blocks, clinic sessions, and attending work through today",
-                    value=instance.lock_through_today,
-                    on_change=toggle_lock_through_today,
+    if settings_io is not None:
+        with ui.row().classes("w-full items-center gap-2"):
+            ui.button(
+                "Save settings", icon="download", on_click=save_application_settings,
+            ).props(SECONDARY_BUTTON_PROPS)
+            ui.button(
+                "Load settings", icon="upload_file", on_click=load_application_settings,
+            ).props(SECONDARY_BUTTON_PROPS)
+
+    with ui.element("div").classes("rbs-general-settings w-full"):
+        with _settings_card("Annual calendar", "date_range"):
+            week_start = ui.select(
+                {day.isoformat(): day.strftime("%a %b %d, %Y") for day in start_options},
+                value=current_start.isoformat(),
+                label="Annual calendar start date",
+                on_change=change_week_start,
+            ).props("outlined dense options-dense").classes("w-full")
+            ui.label(
+                "Week 1 starts on the selected Monday. Changing it renumbers the weeks "
+                "and keeps the dates you entered."
+            ).classes("rbs-type-body rbs-text-muted")
+        with _settings_card("Automatic schedule locking", "lock_clock"):
+            ui.checkbox(
+                "Automatically lock blocks, clinic sessions, and attending work through today",
+                value=instance.lock_through_today,
+                on_change=toggle_lock_through_today,
+            ).props("dense")
+            ui.label(
+                f"When enabled, this locks entire blocks starting on or before {today:%b %d, %Y}. "
+                "You can unlock individual clinic sessions and attending half-days to move them."
+            ).classes("rbs-type-body rbs-text-muted")
+            if instance.lock_through_today:
+                status = (
+                    f"{automatic_count} rotation blocks and {automatic_clinic_count} "
+                    "clinic sessions are currently locked automatically."
+                    if schedule is not None
+                    else "Solve once to create automatic schedule locks."
                 )
-                ui.label(
-                    f"Every solved block beginning on or before {today:%b %d, %Y} is "
-                    "locked for its complete span, including the current block. Clinic "
-                    "sessions and attending work on or before that date are locked individually "
-                    "and can be "
-                    "manually unlocked before moving them."
-                ).classes("rbs-type-body rbs-text-muted")
-                if instance.lock_through_today:
-                    status = (
-                        f"{automatic_count} rotation blocks and {automatic_clinic_count} "
-                        "clinic sessions are currently locked automatically."
-                        if schedule is not None
-                        else "Solve once to create automatic schedule locks."
-                    )
-                    with ui.row().classes(
-                        "rbs-settings-lock-status w-full items-center gap-2 rounded p-3"
-                    ):
-                        ui.icon("lock_clock").classes("rbs-text-secondary")
-                        ui.label(status).classes("rbs-type-body")
-                ui.checkbox(
-                    "Use placeholder electives",
-                    value=instance.use_placeholder_electives,
-                    on_change=toggle_placeholder_electives,
-                )
-                ui.label(
-                    "Every elective slot solves as a generic Placeholder block instead "
-                    "of a named service. Placeholder blocks are always eligible, "
-                    "carry no clinic hours so no clinic sessions are scheduled, and "
-                    "elective time is never backfilled with Clinic. Re-solve to apply."
-                ).classes("rbs-type-body rbs-text-muted")
+                ui.label(status).classes("rbs-settings-lock-status w-full rounded p-3")
+        with _settings_card("Elective assignments", "assignment"):
+            ui.checkbox(
+                "Use placeholder electives",
+                value=instance.use_placeholder_electives,
+                on_change=toggle_placeholder_electives,
+            ).props("dense")
+            ui.label(
+                "When enabled, the next solve assigns a Placeholder block to each elective slot. "
+                "These blocks are always eligible and have no clinic sessions. "
+                "Clinic blocks cannot fill this time."
+            ).classes("rbs-type-body rbs-text-muted")
 
 
 def _application_settings_io(state):
@@ -518,7 +495,7 @@ def _colors_settings(
                         "Generate matching accents",
                         icon="auto_awesome",
                         on_click=generate_accents,
-                    ).props("outline no-caps")
+                    ).props(SECONDARY_BUTTON_PROPS)
                 with ui.column().classes("w-full gap-0"):
                     for index, token in enumerate(draft["accents"], start=1):
                         accent_inputs.append(
@@ -527,7 +504,7 @@ def _colors_settings(
 
         with ui.row().classes("items-center gap-2"):
             ui.button("Save color scheme", icon="palette", on_click=save).props(
-                "unelevated no-caps color=primary"
+                PRIMARY_BUTTON_PROPS
             )
 
 
@@ -623,10 +600,9 @@ def _advanced_settings(
         except (ValidationError, ValueError) as exc:
             ui.notify(str(exc), type="negative")
 
-    with ui.column().classes("w-full gap-4"):
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Solve budget").classes("rbs-type-section-title")
+    with ui.column().classes("rbs-advanced-settings w-full gap-4"):
+        with ui.element("div").classes("rbs-solve-settings w-full"):
+            with _settings_card("Solve budget", "timer"):
                 with ui.row().classes("items-end gap-4 flex-wrap"):
                     inputs["time_limit_seconds"] = ui.number(
                         "Time limit (seconds)",
@@ -634,7 +610,7 @@ def _advanced_settings(
                         min=1,
                         step=5,
                         format="%.0f",
-                    ).classes("w-44")
+                    ).props("outlined dense").classes("w-44")
                     if not automatic_num_workers:
                         inputs["num_workers"] = ui.number(
                             "CPU workers",
@@ -642,103 +618,92 @@ def _advanced_settings(
                             min=1,
                             step=1,
                             format="%.0f",
-                        ).classes("w-36")
+                        ).props("outlined dense").classes("w-36")
                     inputs["solve_attempts"] = ui.number(
                         "Parallel attempts",
                         value=solver.solve_attempts,
                         min=1,
                         step=1,
                         format="%.0f",
-                    ).classes("w-40")
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Block boundaries").classes("rbs-type-section-title")
+                    ).props("outlined dense").classes("w-40")
+            with _settings_card("Block boundaries", "view_week"):
                 inputs["allow_blocks_to_span_four_week_boundaries"] = ui.checkbox(
                     "Allow rotation blocks to span four-week boundaries",
                     value=solver.allow_blocks_to_span_four_week_boundaries,
-                )
+                ).props("dense")
                 ui.label(
-                    "Off keeps every rotation assignment inside Block A/1 through "
-                    "Block M/13. Turning it on can mean a more complex schedule, but "
-                    "possibly a more optimal one."
+                    "When this is off, each rotation must fit within a single four-week block."
                 ).classes("rbs-type-body rbs-text-muted")
 
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Clinic balance").classes("rbs-type-section-title")
-                ui.label(
-                    "How many residents may sit on a dedicated Clinic block in the same "
-                    "week. This is a hard rule, so it holds every solve, unlike the "
-                    "weights below which only express a preference."
-                ).classes("rbs-type-body rbs-text-muted")
-                inputs["auto_balance_clinic_blocks"] = ui.checkbox(
-                    "Balance Clinic blocks automatically",
-                    value=solver.auto_balance_clinic_blocks,
-                )
-                ui.label(
-                    "Derived from the curriculum's Clinic weeks divided across the "
-                    "calendar. If a year cannot satisfy it, the solve drops it and says "
-                    "so rather than returning nothing."
-                ).classes("rbs-type-caption rbs-text-muted")
-                with ui.row().classes("items-end gap-4 flex-wrap"):
-                    inputs["min_clinic_blocks_per_week"] = ui.number(
-                        "Fewest per week",
-                        value=solver.min_clinic_blocks_per_week,
+        with _settings_card("Clinic balance", "balance"):
+            ui.label(
+                "Set how many residents can be on a dedicated Clinic block each week."
+            ).classes("rbs-type-body rbs-text-muted")
+            inputs["auto_balance_clinic_blocks"] = ui.checkbox(
+                "Balance Clinic blocks automatically",
+                value=solver.auto_balance_clinic_blocks,
+            ).props("dense")
+            ui.label(
+                "RBS uses the curriculum to spread Clinic weeks across the year. "
+                "If necessary, it can relax this automatic limit and report the change."
+            ).classes("rbs-type-secondary rbs-text-muted")
+            with ui.row().classes("items-end gap-4 flex-wrap"):
+                inputs["min_clinic_blocks_per_week"] = ui.number(
+                    "Fewest per week",
+                    value=solver.min_clinic_blocks_per_week,
+                    min=0,
+                    step=1,
+                    format="%.0f",
+                ).props("outlined dense").classes("w-44")
+                inputs["max_clinic_blocks_per_week"] = ui.number(
+                    "Most per week",
+                    value=solver.max_clinic_blocks_per_week,
+                    min=1,
+                    step=1,
+                    format="%.0f",
+                ).props("outlined dense").classes("w-44")
+            ui.label(
+                "Entering either limit overrides automatic balancing. Each limit you enter "
+                "is a hard rule and can prevent a schedule from being found."
+            ).classes("rbs-type-secondary rbs-text-muted")
+            if metrics is not None and metrics.clinic_block_weekly_min is not None:
+                with ui.row().classes(
+                    "rbs-settings-lock-status w-full items-center gap-2 rounded p-3"
+                ):
+                    ui.icon("insights").classes("rbs-text-secondary")
+                    ui.label(
+                        f"Current schedule runs {metrics.clinic_block_weekly_min}"
+                        f"–{metrics.clinic_block_weekly_max} residents on Clinic per "
+                        f"week (spread {metrics.clinic_block_weekly_spread})."
+                    ).classes("rbs-type-body")
+
+        with _settings_card("Objective weights", "tune"):
+            ui.label(
+                "These are preferences. Raise a weight relative to the others to give "
+                "that goal more priority."
+            ).classes("rbs-type-body rbs-text-muted")
+            fields = ObjectiveWeights.model_fields
+            for name, label in _WEIGHT_FIELDS:
+                with ui.element("div").classes("rbs-weight-field w-full"):
+                    inputs[name] = ui.number(
+                        label,
+                        value=getattr(weights, name),
                         min=0,
-                        step=1,
+                        step=10,
                         format="%.0f",
-                    ).classes("w-44")
-                    inputs["max_clinic_blocks_per_week"] = ui.number(
-                        "Most per week",
-                        value=solver.max_clinic_blocks_per_week,
-                        min=1,
-                        step=1,
-                        format="%.0f",
-                    ).classes("w-44")
-                ui.label(
-                    "Leave both blank to use the automatic band. Setting either one "
-                    "overrides it; too narrow a band can make the year unschedulable."
-                ).classes("rbs-type-caption rbs-text-muted")
-                if metrics is not None and metrics.clinic_block_weekly_min is not None:
-                    with ui.row().classes(
-                        "rbs-settings-lock-status w-full items-center gap-2 rounded p-3"
-                    ):
-                        ui.icon("insights").classes("rbs-text-secondary")
-                        ui.label(
-                            f"Current schedule runs {metrics.clinic_block_weekly_min}"
-                            f"–{metrics.clinic_block_weekly_max} residents on Clinic per "
-                            f"week (spread {metrics.clinic_block_weekly_spread})."
-                        ).classes("rbs-type-body")
-
-        with ui.card().props("flat bordered").classes("w-full p-0"):
-            with ui.column().classes("w-full gap-3 p-5"):
-                ui.label("Objective weights").classes("rbs-type-section-title")
-                ui.label(
-                    "Only the ratios matter. Weights trade attending coverage, preferred "
-                    "half-days, and the different clinic-balance goals against one another."
-                ).classes("rbs-type-body rbs-text-muted")
-                fields = ObjectiveWeights.model_fields
-                for name, label in _WEIGHT_FIELDS:
-                    with ui.row().classes("w-full items-start gap-4 flex-wrap"):
-                        inputs[name] = ui.number(
-                            label,
-                            value=getattr(weights, name),
-                            min=0,
-                            step=10,
-                            format="%.0f",
-                        ).classes("w-64")
-                        ui.label(fields[name].description or "").classes(
-                            "rbs-type-caption rbs-text-muted flex-1 min-w-0 pt-4"
-                        )
+                    ).props("outlined dense").classes("w-full")
+                    ui.label(fields[name].description or "").classes(
+                        "rbs-type-secondary rbs-text-muted"
+                    )
 
         with ui.row().classes("items-center gap-2"):
             ui.button("Save advanced settings", icon="check", on_click=save).props(
-                "unelevated no-caps color=primary"
+                PRIMARY_BUTTON_PROPS
             )
             ui.button("Restore defaults", icon="restart_alt", on_click=restore_defaults).props(
-                "flat no-caps"
+                TERTIARY_BUTTON_PROPS
             )
-        ui.label("Saving keeps the current schedule; re-solve to apply the new settings.").classes(
+        ui.label("Saving keeps the current schedule. Solve again to apply these settings.").classes(
             "rbs-type-caption rbs-text-muted"
         )
 

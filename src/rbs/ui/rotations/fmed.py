@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from rbs.models.enums import RotationKind
 from rbs.models.instance import SchedulerInput
 from rbs.models.rotation import rotation_display_sort_key
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _as_int,
@@ -152,9 +152,8 @@ def _open_fmed_pgy_rules_dialog(
                 "rbs-fmed-rules-title rbs-type-dialog-title whitespace-nowrap"
             )
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left mobile-arrows outside-arrows")
-                .classes("rbs-fmed-rules-tabs min-w-0") as tabs
+                page_shells.section_tabs()
+                .classes("rbs-fmed-rules-tabs") as tabs
             ):
                 general_tab = ui.tab("fmed_rules_general", label="General", icon="tune")
                 pgy_tab = ui.tab(

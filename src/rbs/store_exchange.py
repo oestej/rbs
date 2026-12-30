@@ -38,14 +38,15 @@ class StoreExchangeMixin:
             # A file is rejected for dangling or malformed data, never for a
             # rule only a solve can settle. Older builds could save work kept
             # over a clinic's preceptor maximum without recording the override,
-            # or silently omit a required clinic session. Those schedules open
-            # as out of date and nothing in them is lost.
+            # or omit a required clinic session or curriculum block. These
+            # schedules open as out of date and nothing in them is lost.
             validate_persistable_schedule_or_raise(
                 instance,
                 workspace.schedule,
                 prior=workspace.schedule,
                 precepting_maximums=False,
                 required_clinic_sessions=False,
+                required_blocks=False,
             )
         return state
 

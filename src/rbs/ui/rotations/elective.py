@@ -19,7 +19,7 @@ from rbs.models.rotation import (
     Rotation,
     rotation_display_sort_key,
 )
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
 from rbs.ui.buttons import (
     DESTRUCTIVE_ICON_BUTTON_PROPS,
     ICON_BUTTON_PROPS,
@@ -40,6 +40,7 @@ from rbs.ui.case_ops import (
 from rbs.ui.clinic.ops import (
     _default_clinic_rule,
 )
+from rbs.ui.confirmations import confirm_removal
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _DEFAULT_BLOCK_DURATION_WEEKS,
@@ -84,8 +85,8 @@ from rbs.ui.rotations.types import (
     SelectRotation,
 )
 from rbs.ui.rotations.widgets import (
-    rotation_code_style,
     rotation_color_palette,
+    rotation_directory_item,
 )
 
 
@@ -137,7 +138,6 @@ def _elective_configuration(
                 available,
                 selected_rotation_id=selected_rotation_id,
                 on_select=on_select,
-                on_save=on_save,
             )
             _elective_detail_panel(
                 instance,
@@ -898,9 +898,8 @@ def _open_elective_properties_dialog(
                 "rbs-elective-properties-title rbs-type-dialog-title whitespace-nowrap"
             )
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left mobile-arrows outside-arrows")
-                .classes("rbs-elective-properties-tabs min-w-0") as tabs
+                page_shells.section_tabs()
+                .classes("rbs-elective-properties-tabs") as tabs
             ):
                 general_tab = ui.tab(
                     "elective_properties_general",
@@ -1162,24 +1161,8 @@ def _elective_directory(
     *,
     selected_rotation_id: str | None,
     on_select: SelectRotation,
-    on_save: SaveRotation,
 ) -> None:
-    from nicegui import ui
-
-    elements = master_detail.directory(
-        "Available Electives",
-        search_label="Search electives",
-        search_placeholder="Code, name, type, training level, or block size",
-        action_label="New elective",
-        action_icon="add",
-        on_action=partial(on_select, NEW_ELECTIVE_ROTATION_ID),
-    )
-    search = elements.search
-    directory = elements.body
-
-    def render_directory() -> None:
-        directory.clear()
-        query = str(search.value or "").strip().casefold()
+    def render_results(query: str) -> None:
         filtered = sorted(
             (
                 rotation
@@ -1209,35 +1192,28 @@ def _elective_directory(
             ),
             key=rotation_display_sort_key,
         )
-        with directory:
-            if not filtered:
-                empty_configuration = not rotations and not query
-                master_detail.empty_directory(
-                    icon="add_circle_outline" if empty_configuration else "search_off",
-                    title=(
-                        "No electives configured"
-                        if empty_configuration
-                        else "No matching electives"
-                    ),
-                    description=(
-                        "Add an elective or enable one from its Mandatory rotation."
-                        if empty_configuration
-                        else ("Try a different code, name, type, training level, or block size.")
-                    ),
-                )
-                return
-            master_detail.directory_heading("Electives by code", len(filtered))
-            with ui.list().props("separator").classes("w-full"):
-                for rotation in filtered:
-                    _elective_list_item(
-                        instance,
-                        rotation,
-                        selected_rotation_id,
-                        on_select,
-                    )
+        if not filtered:
+            master_detail.no_matches(
+                "electives", "Try a different code, name, type, training level, or block size."
+            )
+            return
+        with master_detail.directory_group("Electives by code", len(filtered)):
+            for rotation in filtered:
+                _elective_list_item(instance, rotation, selected_rotation_id, on_select)
 
-    search.on_value_change(lambda: render_directory())
-    render_directory()
+    master_detail.directory(
+        "Elective directory",
+        search_label="Search electives",
+        search_placeholder="Code, name, type, training level, or block size",
+        action_label="New elective",
+        action_icon="add",
+        on_action=partial(on_select, NEW_ELECTIVE_ROTATION_ID),
+        render_results=render_results,
+        empty_message=None if rotations else (
+            "No electives configured",
+            "Add an elective or enable one from its Mandatory rotation.",
+        ),
+    )
 
 
 def _elective_list_item(
@@ -1246,60 +1222,43 @@ def _elective_list_item(
     selected_rotation_id: str | None,
     on_select: SelectRotation,
 ) -> None:
-    from nicegui import ui
-
-    classes = master_detail.selected_class(rotation.id == selected_rotation_id)
-    with (
-        ui.item(on_click=partial(on_select, rotation.id))
-        .props("clickable v-ripple")
-        .classes(classes)
-    ):
-        with ui.item_section().props("avatar"):
-            with (
-                ui.avatar(color=None)
-                .props("square")
-                .classes("rbs-rotation-code-avatar")
-                .style(rotation_code_style(rotation.color))
-            ):
-                ui.label(rotation.code).classes("rbs-rotation-code-text")
-        with ui.item_section():
-            ui.item_label(rotation.name).classes("rbs-type-section-title")
-            option_type = (
-                "Mandatory service"
-                if rotation.kind is RotationKind.STANDARD
-                else "FMED service"
-                if rotation.kind is RotationKind.FMED
-                else "Standalone elective"
-            )
-            sizes = ", ".join(
-                _weeks_label(size) for size in instance.eligible_elective_block_sizes(rotation.id)
-            )
-            levels = ", ".join(
-                instance.training_level_label(pgy, compact=True)
-                for pgy in instance.eligible_elective_pgys(rotation.id)
-            )
-            repeat_label = (
-                "repeatable"
-                if instance.elective_option_is_repeatable(rotation.id)
-                else "once per resident"
-            )
-            grouped_with = sorted(
-                {
-                    instance.rotation(member).code
-                    for group in instance.rotation_groups
-                    if group.anchor_rotation_id == rotation.id
-                    for member in group.rotation_ids
-                    if member != rotation.id
-                }
-            )
-            grouping_label = (
-                f" · grouped with {' + '.join(grouped_with)}" if grouped_with else ""
-            )
-            ui.item_label(
-                f"{option_type} · {levels} · {sizes} · {repeat_label}{grouping_label}"
-            ).props("caption")
-        with ui.item_section().props("side"):
-            ui.icon("chevron_right").props("size=20px").classes("rbs-text-subtle")
+    option_type = (
+        "Mandatory service"
+        if rotation.kind is RotationKind.STANDARD
+        else "FMED service"
+        if rotation.kind is RotationKind.FMED
+        else "Standalone elective"
+    )
+    sizes = ", ".join(
+        _weeks_label(size) for size in instance.eligible_elective_block_sizes(rotation.id)
+    )
+    levels = ", ".join(
+        instance.training_level_label(pgy, compact=True)
+        for pgy in instance.eligible_elective_pgys(rotation.id)
+    )
+    repeat_label = (
+        "repeatable"
+        if instance.elective_option_is_repeatable(rotation.id)
+        else "once per resident"
+    )
+    grouped_with = sorted(
+        {
+            instance.rotation(member).code
+            for group in instance.rotation_groups
+            if group.anchor_rotation_id == rotation.id
+            for member in group.rotation_ids
+            if member != rotation.id
+        }
+    )
+    grouping_label = (
+        f" · grouped with {' + '.join(grouped_with)}" if grouped_with else ""
+    )
+    rotation_directory_item(
+        rotation,
+        f"{option_type} · {levels} · {sizes} · {repeat_label}{grouping_label}",
+        selected=rotation.id == selected_rotation_id,
+        on_click=partial(on_select, rotation.id),
+    )
 
 
 def _elective_detail_panel(
@@ -1401,8 +1360,9 @@ def _elective_rotation_view(
             "rbs-rotation-detail-header w-full items-center justify-between gap-4 p-5"
         ):
             _rotation_identity(rotation, instance=instance)
-            with ui.row().classes("items-center gap-1"):
-                ui.button("Edit", icon="edit", on_click=on_edit).props(PRIMARY_BUTTON_PROPS)
+            with master_detail.detail_actions(
+                "elective", on_edit=on_edit, on_back=partial(on_select, None)
+            ):
                 if rotation.kind is RotationKind.ELECTIVE:
                     delete = ui.button(
                         icon="delete_outline",
@@ -1415,16 +1375,8 @@ def _elective_rotation_view(
                         ),
                     ).props(DESTRUCTIVE_ICON_BUTTON_PROPS)
                     delete.props["aria-label"] = f"Delete elective rotation {rotation.name}"
-                with ui.button(
-                    icon="arrow_back",
-                    on_click=partial(on_select, None),
-                ).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Back to elective directory'",
-                    )
-                ):
-                    ui.tooltip("Back to elective directory")
+                    with delete:
+                        ui.tooltip("Remove elective rotation")
         ui.separator()
         _rotation_detail_contents(instance, rotation)
 
@@ -1645,8 +1597,7 @@ def _elective_rotation_editor(
                     ui.tooltip("Close elective editor")
         ui.separator()
         with (
-            ui.tabs()
-            .props("dense no-caps align=left inline-label mobile-arrows outside-arrows")
+            page_shells.section_tabs()
             .classes("rbs-rotation-editor-tabs w-full") as editor_tabs
         ):
             general_tab = ui.tab("elective_detail_general", label="General", icon="tune")
@@ -1756,27 +1707,13 @@ def _confirm_remove_elective_rotation(
     selected_rotation_id: str | None,
     on_save: SaveRotation,
 ) -> None:
-    from nicegui import ui
-
-    with ui.dialog() as dialog, ui.card().classes("w-[min(92vw,520px)] p-5"):
-        ui.label(f"Remove {rotation.name}?").classes("rbs-type-dialog-title")
-        ui.label(
+    confirm_removal(
+        title=f"Remove {rotation.name}?",
+        description=(
             "It will no longer be available for elective scheduling. Existing locks "
             "for this option will also be removed."
-        ).classes("rbs-type-body rbs-text-muted")
-        with ui.row().classes("w-full justify-end gap-3 pt-2"):
-            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
-
-            def remove() -> None:
-                try:
-                    updated = remove_elective_rotation(instance, rotation.id)
-                    dialog.close()
-                    ui.notify(f"Removed {rotation.name}", type="positive")
-                    on_save(updated, None)
-                except (ValidationError, ValueError) as exc:
-                    ui.notify(_validation_message(exc), type="negative", multi_line=True)
-
-            ui.button("Remove elective", icon="delete_outline", on_click=remove).props(
-                "unelevated no-caps color=negative"
-            )
-    dialog.open()
+        ),
+        action_label="Remove elective",
+        on_remove=lambda: on_save(remove_elective_rotation(instance, rotation.id), None),
+        success_message=f"Removed {rotation.name}",
+    )

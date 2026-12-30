@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from rbs.models.case_blocks import ManualClinicBlock, ResidentRotationOverride
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import RotationKind, Session
 from rbs.models.locks import LockedPlacement
 from rbs.models.special import SpecialRotation
@@ -46,7 +47,7 @@ class SolverIntegrityMixin:
                             )
                         occupied[key] = special
 
-    def _effective_resident_block_inventory(
+    def effective_resident_block_inventory(
         self,
         resident_id: str,
         pgy: int,
@@ -127,7 +128,8 @@ class SolverIntegrityMixin:
         for lock in self.locks:
             if lock.resident_id not in by_id:
                 raise ValueError(f"lock references unknown resident {lock.resident_id!r}")
-            if lock.rotation_id not in rotation_ids:
+            placeholder = lock.elective and lock.rotation_id == PLACEHOLDER_ELECTIVE_ID
+            if not placeholder and lock.rotation_id not in rotation_ids:
                 raise ValueError(f"lock references unknown rotation {lock.rotation_id!r}")
             resident = by_id[lock.resident_id]
             if lock.grouping_exempt:
@@ -144,7 +146,7 @@ class SolverIntegrityMixin:
                     )
             inventory = inventory_cache.get(resident.id)
             if inventory is None:
-                inventory = self._effective_resident_block_inventory(resident.id, resident.pgy)
+                inventory = self.effective_resident_block_inventory(resident.id, resident.pgy)
                 inventory_cache[resident.id] = inventory
             direct_counts, elective_slot_counts, elective_override_counts = inventory
 
@@ -157,12 +159,12 @@ class SolverIntegrityMixin:
                 for (rot_id, _duration), count in elective_override_counts.items()
                 if count > 0
             )
-            if lock.rotation_id not in allowed:
+            if not placeholder and lock.rotation_id not in allowed:
                 raise ValueError(
                     f"lock: {self.training_level_label(resident.pgy, compact=True)} "
                     f"{resident.id} cannot take {lock.rotation_id!r}"
                 )
-            if lock.elective and not (
+            if lock.elective and not placeholder and not (
                 self.is_elective_option(lock.rotation_id)
                 or self.is_elective_fallback_rotation(
                     lock.rotation_id,
@@ -185,7 +187,15 @@ class SolverIntegrityMixin:
                     f"week(s) {blackout_overlap}"
                 )
             rotation = self.rotation(lock.rotation_id)
-            if lock.elective:
+            if placeholder:
+                # Generic elective pins survive switching back to named services.
+                # Only the effective elective inventory can fund them.
+                block_durations = set(elective_slot_counts)
+                available = sum(d * n for d, n in elective_slot_counts.items())
+                for (_, duration), count in elective_override_counts.items():
+                    available += duration * count
+                    block_durations.add(duration)
+            elif lock.elective:
                 available = sum(
                     duration * count
                     for (rot_id, duration), count in elective_override_counts.items()
@@ -278,12 +288,14 @@ class SolverIntegrityMixin:
                 key = (lock.resident_id, week)
                 assignment_key = (lock.rotation_id, lock.elective)
                 previous = seen.get(key)
-                if previous is not None and previous != assignment_key:
+                if previous is not None and not lock.matches_rotation(*previous):
                     raise ValueError(
                         f"lock: {lock.resident_id} week {week} is pinned to both "
                         f"{previous[0]!r} and {lock.rotation_id!r}"
                     )
-                seen[key] = assignment_key
+                # A generic pin must never hide conflicting named pins.
+                if not placeholder or previous is None:
+                    seen[key] = assignment_key
 
     def _check_manual_clinic_blocks(self, rotation_ids: set[str]) -> None:
         residents = self.residents_by_id

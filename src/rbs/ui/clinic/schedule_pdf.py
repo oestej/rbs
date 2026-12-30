@@ -420,6 +420,9 @@ def _session_cell(
         if person.admin:
             clinic_name = "Admin"
             color = ADMIN_COLOR
+        elif person.site is None and person.site_name:
+            clinic_name = person.site_name
+            color = DEFAULT_NEUTRAL_COLOR
         else:
             clinic_site = occupant_site(person) or policy.primary_site_id
             site_config = policy.site(clinic_site)

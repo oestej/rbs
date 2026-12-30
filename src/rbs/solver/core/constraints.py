@@ -16,7 +16,6 @@ from rbs.solver.core.groups import (
 from rbs.solver.planning import (
     Occurrence,
     covers,
-    effective_lock_rotation_id,
     resolve_clinic_block_band,
 )
 
@@ -79,8 +78,6 @@ def _clinic_block_balance(context: PlanningContext) -> None:
         for rotation in context.instance.rotations
         if rotation.kind is RotationKind.CLINIC
     }
-    if not clinic_ids:
-        return
     for week in context.weeks:
         literals = [
             context.placements[occurrence.key, start]
@@ -90,7 +87,9 @@ def _clinic_block_balance(context: PlanningContext) -> None:
             for start in context.starts[occurrence.key]
             if covers(start, occurrence.duration_weeks, week)
         ]
-        if not literals:
+        # A positive floor with no covering placement is a contradiction.
+        # The engine can retry an automatic band, never an explicit minimum.
+        if not literals and not lowest:
             continue
         if lowest is not None:
             context.model.Add(sum(literals) >= lowest)
@@ -289,11 +288,10 @@ def _add_capacity_bounds(
 
 def _locks(context: PlanningContext) -> None:
     for lock in context.instance.locks:
-        wanted_id = effective_lock_rotation_id(context.instance, lock)
         occurrences = [
             occurrence
             for occurrence in context.by_resident.get(lock.resident_id, [])
-            if occurrence.rotation_id == wanted_id and occurrence.elective == lock.elective
+            if lock.matches_rotation(occurrence.rotation_id, occurrence.elective)
         ]
         if lock.exact_block:
             start = lock.weeks[0]

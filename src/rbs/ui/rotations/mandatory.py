@@ -5,17 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 
-from pydantic import ValidationError
-
 from rbs.models.instance import SchedulerInput
 from rbs.models.rotation import Rotation
 from rbs.ui import master_detail
-from rbs.ui.buttons import (
-    ICON_BUTTON_PROPS,
-    PRIMARY_BUTTON_PROPS,
-    button_props,
-)
-from rbs.ui.editor_common import _validation_message
+from rbs.ui.buttons import ICON_BUTTON_PROPS
+from rbs.ui.confirmations import confirm_removal
 from rbs.ui.rotations.forms import (
     RotationEditorGuard,
     _rotation_detail_contents,
@@ -111,8 +105,9 @@ def _rotation_view(
             "rbs-rotation-detail-header w-full items-center justify-between gap-4 p-5"
         ):
             _rotation_identity(rotation, instance=instance)
-            with ui.row().classes("items-center gap-1"):
-                ui.button("Edit", icon="edit", on_click=on_edit).props(PRIMARY_BUTTON_PROPS)
+            with master_detail.detail_actions(
+                "rotation", on_edit=on_edit, on_back=partial(on_select, None)
+            ):
                 with ui.button(icon="more_vert").props(ICON_BUTTON_PROPS) as more:
                     more.props["aria-label"] = f"More actions for {rotation.name}"
                     ui.tooltip(f"More actions for {rotation.name}")
@@ -126,16 +121,6 @@ def _rotation_view(
                                 on_save=on_save,
                             ),
                         ).classes("rbs-text-danger")
-                with ui.button(
-                    icon="arrow_back",
-                    on_click=partial(on_select, None),
-                ).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Back to rotation directory'",
-                    )
-                ):
-                    ui.tooltip("Back to rotation directory")
         ui.separator()
         _rotation_detail_contents(instance, rotation)
 
@@ -146,41 +131,25 @@ def _confirm_remove_mandatory_rotation(
     *,
     on_save: SaveRotation,
 ) -> None:
-    from nicegui import ui
-
     required_weeks = sum(
         block.duration_weeks * block.count
         for curriculum in instance.requirements
         for block in curriculum.blocks
         if block.rotation_id == rotation.id
     )
-    with ui.dialog() as dialog, ui.card().classes("w-[min(92vw,520px)] p-5"):
-        ui.label(f"Remove {rotation.name}?").classes("rbs-type-dialog-title")
-        description = (
-            f"Its {required_weeks} required curriculum weeks will return to Elective time. "
-            if required_weeks
-            else "Its rotation definition will be removed. "
-        )
-        ui.label(
+    description = (
+        f"Its {required_weeks} required curriculum weeks will return to Elective time. "
+        if required_weeks
+        else "Its rotation definition will be removed. "
+    )
+    confirm_removal(
+        title=f"Remove {rotation.name}?",
+        description=(
             description
             + "Related locks, resident overrides, prerequisites, and choice options will "
             "also be removed."
-        ).classes("rbs-type-body rbs-text-muted")
-        with ui.row().classes("w-full justify-end gap-3 pt-2"):
-            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
-
-            def remove() -> None:
-                try:
-                    updated = remove_mandatory_rotation(instance, rotation.id)
-                    dialog.close()
-                    ui.notify(f"Removed {rotation.name}", type="positive")
-                    on_save(updated, None)
-                except (ValidationError, ValueError) as exc:
-                    ui.notify(_validation_message(exc), type="negative", multi_line=True)
-
-            ui.button(
-                "Remove rotation",
-                icon="delete_outline",
-                on_click=remove,
-            ).props("unelevated no-caps color=negative")
-    dialog.open()
+        ),
+        action_label="Remove rotation",
+        on_remove=lambda: on_save(remove_mandatory_rotation(instance, rotation.id), None),
+        success_message=f"Removed {rotation.name}",
+    )

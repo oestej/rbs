@@ -61,7 +61,6 @@ from rbs.ui.attendings.ops import (
     use_default_weekly_half_day_total,
 )
 from rbs.ui.buttons import (
-    DESTRUCTIVE_BUTTON_PROPS,
     DESTRUCTIVE_ICON_BUTTON_PROPS,
     ICON_BUTTON_PROPS,
     PRIMARY_BUTTON_PROPS,
@@ -69,6 +68,7 @@ from rbs.ui.buttons import (
     TERTIARY_BUTTON_PROPS,
     button_props,
 )
+from rbs.ui.confirmations import confirm_removal
 from rbs.ui.editor_common import _validation_message
 from rbs.ui.editor_guard import EditorGuard, confirm_guarded_navigation
 from rbs.ui.half_day_schedule import (
@@ -124,12 +124,9 @@ def render_attendings_tab(
 
     with page_shells.master_detail(
         "Attendings",
-        subtitle=(
-            "Manage week-by-week attending schedules, preferred weekly patterns, "
-            "category targets, schedule dates, weekly overrides, and vacation."
-        ),
+        subtitle="Manage attending schedules, weekly targets, preferences, and vacation.",
     ):
-        with master_detail.split(detail_selected=selected_attending_id is not None):
+        with master_detail.split(detail_selected=selected is not None or creating):
             _attending_directory(
                 instance,
                 selected_attending_id=selected_attending_id,
@@ -161,22 +158,7 @@ def _attending_directory(
     selected_attending_id: str | None,
     on_select: SelectAttending,
 ) -> None:
-    from nicegui import ui
-
-    elements = master_detail.directory(
-        "Attending directory",
-        search_label="Search attendings",
-        search_placeholder="Name or schedule dates",
-        action_label="New attending",
-        action_icon="person_add",
-        on_action=partial(on_select, NEW_ATTENDING_ID),
-    )
-    search = elements.search
-    directory = elements.body
-
-    def render_directory() -> None:
-        directory.clear()
-        query = str(search.value or "").strip().casefold()
+    def render_results(query: str) -> None:
         filtered = [
             attending
             for attending in instance.attendings
@@ -185,32 +167,26 @@ def _attending_directory(
             or query in _schedule_span_label(instance, attending).casefold()
             or query in _attending_card_summary_label(attending).casefold()
         ]
-        with directory:
-            if not filtered:
-                if instance.attendings:
-                    master_detail.empty_directory(
-                        icon="person_search",
-                        title="No matching attendings",
-                        description="Try a different name or schedule date.",
-                    )
-                else:
-                    master_detail.empty_directory(
-                        icon="groups",
-                        title="No attendings yet",
-                        description="Add an attending to configure their schedule.",
-                    )
-                return
-            master_detail.directory_heading("Attendings", len(filtered))
-            with ui.list().props("separator").classes("w-full"):
-                for attending in sorted(filtered, key=attending_display_sort_key):
-                    _attending_list_item(
-                        attending,
-                        selected_attending_id,
-                        on_select,
-                    )
+        if not filtered:
+            master_detail.no_matches("attendings", "Try a different name or schedule date.")
+            return
+        with master_detail.directory_group("Attendings", len(filtered)):
+            for attending in sorted(filtered, key=attending_display_sort_key):
+                _attending_list_item(attending, selected_attending_id, on_select)
 
-    search.on_value_change(lambda: render_directory())
-    render_directory()
+    master_detail.directory(
+        "Attending directory",
+        search_label="Search attendings",
+        search_placeholder="Name or schedule dates",
+        action_label="New attending",
+        action_icon="person_add",
+        on_action=partial(on_select, NEW_ATTENDING_ID),
+        render_results=render_results,
+        empty_message=None if instance.attendings else (
+            "No attendings yet",
+            "Add an attending to configure their schedule.",
+        ),
+    )
 
 
 def _attending_list_item(
@@ -219,11 +195,11 @@ def _attending_list_item(
     on_select: SelectAttending,
 ) -> None:
     master_detail.person_directory_item(
+        "attending",
         attending.name,
         _attending_card_summary_label(attending),
         selected=attending.id == selected_attending_id,
         on_click=partial(on_select, attending.id),
-        render_avatar=partial(_attending_avatar, attending.name),
     )
 
 
@@ -348,38 +324,14 @@ def _attending_view(
             _attending_schedule_issue_list(report)
 
     with ui.column().classes("w-full gap-4"):
-        with master_detail.detail_card():
-            with ui.row().classes("rbs-attending-summary w-full items-center gap-4 p-4"):
-                _attending_avatar(attending.name)
-                with ui.column().classes("rbs-attending-summary-title min-w-0 gap-0"):
-                    ui.label(attending.name).classes("rbs-type-dialog-title")
-                    ui.label(_attending_card_summary_label(attending)).classes(
-                        "rbs-type-body rbs-text-muted"
-                    )
-                with ui.row().classes("rbs-attending-summary-actions items-center gap-2"):
-                    ui.button("Edit attending", icon="edit", on_click=on_edit).props(
-                        SECONDARY_BUTTON_PROPS
-                    )
-                    if on_select is not None:
-                        with ui.button(icon="arrow_back", on_click=partial(on_select, None)).props(
-                            button_props(
-                                ICON_BUTTON_PROPS,
-                                "aria-label='Back to attending directory'",
-                            )
-                        ):
-                            ui.tooltip("Back to attending directory")
-                    remove_button = ui.button(
-                        icon="delete_outline",
-                        on_click=lambda: _confirm_remove_attending(
-                            instance,
-                            attending,
-                            on_save=on_save,
-                        ),
-                    ).props(button_props(DESTRUCTIVE_ICON_BUTTON_PROPS))
-                    # A name such as O'Brien would end a quoted props value early.
-                    remove_button._props["aria-label"] = f"Remove attending {attending.name}"
-                    with remove_button:
-                        ui.tooltip("Remove attending")
+        master_detail.person_summary(
+            "attending",
+            attending.name,
+            _attending_card_summary_label(attending),
+            on_edit=on_edit,
+            on_back=partial(on_select, None) if on_select is not None else None,
+            on_remove=lambda: _confirm_remove_attending(instance, attending, on_save=on_save),
+        )
         with master_detail.detail_card():
             with ui.column().classes(
                 "rbs-resident-schedule-content w-full min-w-0 gap-3 p-5"
@@ -1265,8 +1217,7 @@ def _attending_form(
                 )
         else:
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left")
+                page_shells.section_tabs()
                 .classes(
                     "rbs-resident-schedule-tabs rbs-attending-editor-tabs w-full min-w-0"
                 ) as editor_tabs
@@ -2140,33 +2091,17 @@ def _confirm_remove_attending(
     *,
     on_save: SaveAttending,
 ) -> None:
-    from nicegui import ui
-
-    with ui.dialog() as dialog, ui.card().classes("w-[min(92vw,480px)] p-5"):
-        ui.label(f"Remove {attending.name}?").classes("rbs-type-dialog-title")
-        ui.label(
+    confirm_removal(
+        title=f"Remove {attending.name}?",
+        description=(
             "Their category targets, weekly schedules, overrides, schedule "
             "dates, and vacation ranges will be removed from this workspace. This "
             "cannot be undone."
-        ).classes("rbs-type-body rbs-text-muted")
-        with ui.row().classes("w-full justify-end gap-3 pt-2"):
-            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
-
-            def remove() -> None:
-                try:
-                    updated = remove_attending(instance, attending.id)
-                    dialog.close()
-                    ui.notify(f"Removed {attending.name}", type="positive")
-                    on_save(updated, None)
-                except (ValidationError, ValueError) as exc:
-                    ui.notify(_validation_message(exc), type="negative", multi_line=True)
-
-            ui.button(
-                "Remove attending",
-                icon="delete_outline",
-                on_click=remove,
-            ).props(DESTRUCTIVE_BUTTON_PROPS)
-    dialog.open()
+        ),
+        action_label="Remove attending",
+        on_remove=lambda: on_save(remove_attending(instance, attending.id), None),
+        success_message=f"Removed {attending.name}",
+    )
 
 
 def _empty_attending_detail(missing_id: str | None) -> None:
@@ -2183,15 +2118,6 @@ def _empty_attending_detail(missing_id: str | None) -> None:
             )
         ),
     )
-
-
-def _attending_avatar(name: str) -> None:
-    from nicegui import ui
-
-    parts = [part for part in name.split() if part]
-    initials = "?" if not parts else "".join(part[0].upper() for part in parts[:2])
-    with ui.avatar(color=None).classes("rbs-attending-avatar"):
-        ui.label(initials).classes("rbs-attending-initials")
 
 
 def _schedule_span_label(instance: SchedulerInput, attending: Attending) -> str:

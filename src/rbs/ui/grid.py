@@ -382,12 +382,11 @@ def render_grid_html(
         f'<td colspan="{len(weeks) + 2}"></td></tr></tbody>'
     )
     schedule_body = pgy_spacer.join(sections)
-    table_width = 34 + 180 + 56 * len(weeks)
     return (
         '<div id="rbs-block-grid" class="rbs-grid-wrap" tabindex="0" '
         'aria-label="Block schedule; scroll horizontally to view later weeks">'
         f'<table class="rbs-grid rbs-block-schedule-grid{grouped}" '
-        f'style="width:{table_width}px">'
+        f'style="--rbs-week-count:{len(weeks)}">'
         '<colgroup><col class="rbs-block-pgy-column">'
         f'<col class="rbs-block-resident-column">{week_columns}</colgroup>'
         '<thead><tr class="rbs-block-group-row">'

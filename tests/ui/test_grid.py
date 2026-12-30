@@ -138,7 +138,7 @@ def test_grid_uses_one_fixed_compact_column_per_visible_week() -> None:
     markup = render_grid_html(sample_instance(), schedule=None)
 
     assert (
-        '<table class="rbs-grid rbs-block-schedule-grid" style="width:3126px">'
+        '<table class="rbs-grid rbs-block-schedule-grid" style="--rbs-week-count:52">'
         in markup
     )
     assert markup.count("rbs-block-week-column") == 52
@@ -160,7 +160,7 @@ def test_grid_uses_one_fixed_compact_column_per_visible_week() -> None:
         today=date(2026, 8, 22),
     )
     assert (
-        '<table class="rbs-grid rbs-block-schedule-grid" style="width:2734px">'
+        '<table class="rbs-grid rbs-block-schedule-grid" style="--rbs-week-count:45">'
         in current_markup
     )
     assert current_markup.count("rbs-block-week-column") == 45

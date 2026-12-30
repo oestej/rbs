@@ -34,6 +34,7 @@ from rbs.ui.clinic.ops import (
     replace_primary_clinic,
     set_clinic_eligible_attendings,
 )
+from rbs.ui.confirmations import confirm_removal, confirmation_actions
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _CONSECUTIVE_OPTIONS,
@@ -82,41 +83,22 @@ def render_clinic_tab(
     on_manage_attendings: Callable[[], None] | None = None,
 ) -> None:
     """Render Clinic block rules, manual placements, and clinic sites."""
-    from nicegui import ui
-
     with page_shells.configuration(
         "Clinic",
         subtitle="Configure clinics, block rules, and manual placements.",
     ):
-        with (
-            ui.tabs()
-            .props("dense no-caps align=left")
-            .classes("rbs-configuration-tabs w-full") as tabs
-        ):
-            sites_tab = ui.tab("clinic_sites", label="Clinics")
-            rules_tab = ui.tab("clinic_block_rules", label="Block rules")
-            clinic_exception_count = len(instance.manual_clinic_blocks) + sum(
-                instance.rotation(waiver.rotation_id).kind is RotationKind.CLINIC
-                for waiver in instance.resident_rotation_waivers
-            )
-            manual_tab = ui.tab(
-                "clinic_manual_blocks",
-                label=f"Resident exceptions ({clinic_exception_count})",
-            )
-
-        sections = {
-            "clinic_sites": sites_tab,
-            "clinic_block_rules": rules_tab,
-            "clinic_manual_blocks": manual_tab,
-        }
-        panels = {}
-        with (
-            ui.tab_panels(tabs, value=sections.get(active_section, sites_tab))
-            .props("animated")
-            .classes("rbs-configuration-panels w-full")
-        ):
-            for name, tab in sections.items():
-                panels[name] = ui.tab_panel(tab).classes("p-0 pt-4")
+        clinic_exception_count = len(instance.manual_clinic_blocks) + sum(
+            instance.rotation(waiver.rotation_id).kind is RotationKind.CLINIC
+            for waiver in instance.resident_rotation_waivers
+        )
+        tabs, panels = page_shells.configuration_sections(
+            {
+                "clinic_sites": "Clinics",
+                "clinic_block_rules": "Block rules",
+                "clinic_manual_blocks": f"Resident exceptions ({clinic_exception_count})",
+            },
+            active_section=active_section,
+        )
 
         rendered: set[str] = set()
 
@@ -152,7 +134,7 @@ def render_clinic_tab(
                 on_section_change(event)
 
         # Keep visited sections mounted so returning to an editor retains its draft.
-        render_section(active_section if active_section in sections else "clinic_sites")
+        render_section(active_section if active_section in panels else "clinic_sites")
         tabs.on_value_change(select_section)
 
 
@@ -315,9 +297,8 @@ def _open_clinic_block_rules_dialog(
                 "rbs-clinic-editor-title rbs-type-dialog-title whitespace-nowrap"
             )
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left mobile-arrows outside-arrows")
-                .classes("rbs-clinic-editor-tabs min-w-0") as tabs
+                page_shells.section_tabs()
+                .classes("rbs-clinic-editor-tabs") as tabs
             ):
                 overall_tab = ui.tab("clinic_rules_overall", label="Overall")
                 pgy_tabs = {
@@ -1848,9 +1829,8 @@ def _open_clinic_editor_dialog(
                 ),
             )
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left mobile-arrows outside-arrows")
-                .classes("rbs-clinic-editor-tabs min-w-0") as editor_tabs
+                page_shells.section_tabs()
+                .classes("rbs-clinic-editor-tabs") as editor_tabs
             ):
                 details_tab = ui.tab("clinic_details", label="Details", icon="badge")
                 allocation_tab = ui.tab(
@@ -2694,45 +2674,27 @@ def _confirm_remove_clinic(
 
     clinic = instance.clinic_policy.site(clinic_id)
     assigned_attendings = clinic_removal_attending_names(instance, clinic_id, schedule=schedule)
-    with (
-        ui.dialog() as dialog,
-        ui.card().classes("rbs-popout-dialog w-[min(92vw,480px)] p-5")
-        .style("max-height:85vh;overflow-y:auto"),
-    ):
-        ui.label(f"Remove {clinic.name}?").classes("rbs-type-dialog-title")
-        if assigned_attendings:
-            ui.label(
-                "Reassign Precepting Clinic work before removing this clinic: "
-                + ", ".join(assigned_attendings)
-            ).classes("rbs-type-body")
-            ui.label(
-                "Review work and preferences in Attendings, including work hidden by vacation "
-                "or schedule dates. Unlock locked half-days before changing them."
-            ).classes("rbs-type-body rbs-text-muted")
-            with ui.row().classes("w-full justify-end pt-2"):
-                ui.button("Close", on_click=dialog.close).props(SECONDARY_BUTTON_PROPS)
-            dialog.open()
-            return
-        ui.label(
+    if assigned_attendings:
+        with confirmation_actions(
+            f"Cannot remove {clinic.name}",
+            "Reassign Precepting Clinic work before removing this clinic. Review work and "
+            "preferences in Attendings, including work hidden by vacation or schedule dates. "
+            "Unlock locked half-days before changing them.",
+            detail="Affected attendings · " + ", ".join(assigned_attendings),
+        ) as dialog:
+            ui.button("Close", on_click=dialog.close).props(SECONDARY_BUTTON_PROPS)
+        return
+
+    confirm_removal(
+        title=f"Remove {clinic.name}?",
+        description=(
             "Its allocation rule, staffing coverage, and closures will be removed. "
             "Rotation rules that only reference this clinic will fall back to any "
             "remaining clinic."
-        ).classes("rbs-type-body rbs-text-muted")
-        with ui.row().classes("w-full justify-end gap-3 pt-2"):
-            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
-
-            def remove() -> None:
-                try:
-                    updated = remove_clinic(instance, clinic_id, schedule=schedule)
-                    on_save(updated, selected_rotation_id)
-                    dialog.close()
-                    ui.notify("Clinic removed", type="positive")
-                except (ValidationError, ValueError) as exc:
-                    ui.notify(_validation_message(exc), type="negative", multi_line=True)
-
-            ui.button(
-                "Remove clinic",
-                icon="delete_outline",
-                on_click=remove,
-            ).props("unelevated no-caps color=negative")
-    dialog.open()
+        ),
+        action_label="Remove clinic",
+        on_remove=lambda: on_save(
+            remove_clinic(instance, clinic_id, schedule=schedule), selected_rotation_id
+        ),
+        success_message="Clinic removed",
+    )

@@ -222,7 +222,7 @@ def test_resident_export_to_pdf_uses_open_callback() -> None:
         for element_id, element in ui.context.client.elements.items()
         if element_id not in before
         and element.__class__.__name__ == "Button"
-        and element._props.get("label") == "Export to PDF"
+        and element._props.get("label") == "Export PDF"
     )
     next(iter(export._event_listeners.values())).handler(None)
 
@@ -267,7 +267,7 @@ def test_full_block_schedule_export_uses_the_shared_pdf_presenter(monkeypatch) -
     export = next(
         element
         for element_id, element in ui.context.client.elements.items()
-        if element_id not in before and element._props.get("label") == "Export to PDF"
+        if element_id not in before and element._props.get("label") == "Export PDF"
     )
     next(iter(export._event_listeners.values())).handler(None)
 

@@ -661,7 +661,7 @@ def test_resident_view_prioritizes_schedule_and_keeps_edit_secondary() -> None:
     ]
     schedule_tabs = next(element for element in created if element.__class__.__name__ == "Tabs")
     export_button = next(
-        element for element in created if element._props.get("label") == "Export to PDF"
+        element for element in created if element._props.get("label") == "Export PDF"
     )
     back_button = next(
         element
@@ -669,9 +669,9 @@ def test_resident_view_prioritizes_schedule_and_keeps_edit_secondary() -> None:
         if element.__class__.__name__ == "Button" and element._props.get("icon") == "arrow_back"
     )
     assert "Schedule" not in buttons
-    assert buttons["Edit info/time off"]["outline"]
+    assert buttons["Edit resident"]["outline"]
     assert back_button._props["aria-label"] == "Back to resident directory"
-    assert buttons["Export to PDF"]["outline"]
+    assert buttons["Export PDF"]["outline"]
     assert "Avery Chen's schedule" not in labels
     assert "PGY 1 · 4 vacation weeks · No individual days off" in labels
     assert "Resident details" not in labels

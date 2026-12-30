@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pydantic import ValidationError
 
 from rbs.logging import get_logger
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import SolverStatus
 from rbs.models.instance import SchedulerInput
 from rbs.models.locks import LockedPlacement
@@ -357,8 +358,7 @@ def block_lock_sources(
             for lock in instance.locks
             if lock.source == source
             and lock.resident_id == block.resident_id
-            and lock.rotation_id == block.rotation_id
-            and lock.elective == block.elective
+            and lock.matches_rotation(block.rotation_id, block.elective)
             for week in lock.weeks
         }
         if expected <= covered:
@@ -401,6 +401,16 @@ def lock_schedule_block(
     )
 
 
+def _subtract_weeks(lock: LockedPlacement, target: set[int]) -> LockedPlacement | None:
+    """Only a partial removal turns an exact placement into week-level pins."""
+    if target.isdisjoint(lock.weeks):
+        return lock
+    remaining = [week for week in lock.weeks if week not in target]
+    if not remaining:
+        return None
+    return lock.revised(weeks=remaining, exact_block=False, grouping_exempt=False)
+
+
 def unlock_schedule_block(
     instance: SchedulerInput,
     block: ScheduleBlock,
@@ -412,20 +422,9 @@ def unlock_schedule_block(
         if lock.source != "manual" or lock.resident_id != block.resident_id:
             locks.append(lock)
             continue
-        remaining = [week for week in lock.weeks if week not in target_weeks]
-        if not remaining:
-            continue
-        locks.append(
-            lock.model_copy(
-                update={
-                    "weeks": remaining,
-                    # Removing part of an exact block turns any remaining pins
-                    # back into ordinary week-level locks.
-                    "exact_block": False,
-                    "grouping_exempt": False,
-                }
-            )
-        )
+        remaining = _subtract_weeks(lock, target_weeks)
+        if remaining is not None:
+            locks.append(remaining)
     return _without_locks(instance, locks)
 
 
@@ -487,16 +486,9 @@ def replace_manual_block(
             removed_original = True
             continue
         if lock.source == "manual" and lock.resident_id == resident_id and target:
-            remaining = [week for week in lock.weeks if week not in target]
-            if not remaining:
+            lock = _subtract_weeks(lock, target)
+            if lock is None:
                 continue
-            lock = lock.model_copy(
-                update={
-                    "weeks": remaining,
-                    "exact_block": False,
-                    "grouping_exempt": False,
-                }
-            )
         kept.append(lock)
     if original is not None and not removed_original:
         raise ValueError("the hardcoded block no longer exists")
@@ -544,10 +536,22 @@ def automatic_locks_through_today(
     """
     if schedule is None:
         return []
+    # Refreshing a placeholder solve must not erase the service named by a
+    # pre-existing automatic lock when the user switches elective modes.
+    named = {
+        (lock.resident_id, tuple(lock.weeks)): lock.rotation_id
+        for lock in instance.locks
+        if lock.source == THROUGH_TODAY_SOURCE and lock.elective
+        and lock.rotation_id != PLACEHOLDER_ELECTIVE_ID
+    }
     return [
         exact_block_lock(
             block.resident_id,
-            block.rotation_id,
+            (
+                named.get((block.resident_id, tuple(block.weeks)), block.rotation_id)
+                if block.elective and block.rotation_id == PLACEHOLDER_ELECTIVE_ID
+                else block.rotation_id
+            ),
             block.start_week,
             block.duration_weeks,
             source=THROUGH_TODAY_SOURCE,

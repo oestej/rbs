@@ -18,7 +18,7 @@ from rbs.ui.residents.ops import (
     resident_schedule_report_rows,
 )
 from rbs.ui.rotations.editor import render_rotations_tab
-from rbs.ui.rotations.special import _open_special_rotation_dialog
+from rbs.ui.rotations.special import _open_special_rotation_dialog, _special_rotation_row
 from rbs.ui.rotations.special_ops import (
     add_special_rotation,
     next_special_rotation_id,
@@ -443,6 +443,50 @@ def test_special_tab_presents_both_date_first_assignment_flows() -> None:
         and element._props.get("label") == "Add event"
         for element in created
     )
+
+
+@pytest.mark.parametrize("action", ["Cancel", "Delete special rotation"])
+def test_special_rotation_removal_identifies_affected_residents_before_saving(action) -> None:
+    from nicegui import ui
+    from nicegui.events import ClickEventArguments
+
+    def click(button) -> None:
+        handler = next(e.handler for e in button._event_listeners.values() if e.type == "click")
+        handler(ClickEventArguments(sender=button, client=button.client))
+
+    instance = sample_instance()
+    special = instance.special_rotations[0]
+    saved = []
+    with ui.column() as row:
+        _special_rotation_row(
+            instance,
+            special,
+            selected_rotation_id="icu",
+            on_save=lambda *args: saved.append(args),
+        )
+    delete = next(
+        e for e in row.descendants()
+        if e.props.get("aria-label") == f"Delete special rotation {special.name}"
+    )
+    before = set(ui.context.client.elements)
+    click(delete)
+    dialog = next(
+        e for key, e in ui.context.client.elements.items()
+        if key not in before and isinstance(e, ui.dialog)
+    )
+    assert dialog.value
+    assert saved == []
+    assert dialog.props["aria-label"] == f"Delete {special.name}?"
+    text = " ".join(e.text for e in dialog.descendants() if isinstance(e, ui.label))
+    assert all(instance.residents_by_id[r].name in text for r in special.resident_ids)
+    buttons = {e.text: e for e in dialog.descendants() if isinstance(e, ui.button)}
+    assert buttons["Delete special rotation"].props["color"] == "negative"
+    click(buttons[action])
+    assert not dialog.value
+    if action == "Cancel":
+        assert saved == []
+    else:
+        assert saved == [(remove_special_rotation(instance, special.id), "icu")]
 
 
 def test_special_dialog_uses_a_real_resident_multi_select() -> None:

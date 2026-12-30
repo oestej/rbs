@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from rbs.models.workspace import DownloadState, Workspace, WorkspaceConflictError
+from rbs.ui.buttons import PRIMARY_BUTTON_PROPS, TERTIARY_BUTTON_PROPS
 from rbs.ui.session import WorkspaceSession
 from rbs.ui.workspaces.file_handle import (
     WORKSPACE_DOWNLOAD_ROUTE,
@@ -77,6 +78,31 @@ def save_binding(
         from nicegui import ui
 
         outcome, saved_revision = _parse_save_event(event.args)
+        if outcome.startswith("downloaded:"):
+            # A link click has no completion signal. A cancelled or blocked
+            # download must never authorize closing the only remaining copy.
+            name = outcome.split(":", 1)[1]
+            with ui.dialog() as dialog, ui.card().classes("rbs-popout-dialog w-full max-w-md"):
+                ui.label("Check your download").classes("rbs-type-dialog-title")
+                ui.label(f"Confirm that {name} finished downloading before continuing.")
+                if on_saved is not None:
+                    ui.label("Closing this workspace removes the copy on your desk.")
+
+                def confirm() -> None:
+                    dialog.close()
+                    finish(f"saved:{name}", saved_revision)
+
+                with ui.row().classes("w-full justify-end gap-2"):
+                    ui.button("Cancel", on_click=dialog.close).props(TERTIARY_BUTTON_PROPS)
+                    label = "Confirm and close" if on_saved is not None else "Confirm download"
+                    ui.button(label, on_click=confirm).props(PRIMARY_BUTTON_PROPS)
+            dialog.open()
+            return
+        finish(outcome, saved_revision)
+
+    def finish(outcome: str, saved_revision: int | None) -> None:
+        from nicegui import ui
+
         message, level = describe_outcome(outcome)
         save_is_current = saved_successfully(outcome)
         was_sample = workspace.is_sample
@@ -90,10 +116,9 @@ def save_binding(
                             "workspace changed while its file was being saved"
                         )
                     target = current
-                elif live:
-                    target = session.store.get(workspace_id)
-                    was_sample = target.is_sample
                 else:
+                    # Legacy handlers without a revision can acknowledge only
+                    # the snapshot captured when the binding was created.
                     target = workspace
                 WorkspaceController(session.store).mark_exported(
                     target,

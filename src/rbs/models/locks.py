@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 
 from rbs.models.common import StrictModel
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 
 LockSource = Literal["manual", "through_today"]
 
@@ -38,6 +39,17 @@ class LockedPlacement(StrictModel):
             "rotation-group instance out of adjacency."
         ),
     )
+
+    def matches_rotation(self, rotation_id: str, elective: bool) -> bool:
+        """A placeholder pins elective time without choosing a named service.
+
+        A named elective pin also covers its placeholder while preferences
+        are disabled. The original name remains on that pin when re-enabled.
+        """
+        return self.elective == elective and (
+            self.rotation_id == rotation_id
+            or (elective and PLACEHOLDER_ELECTIVE_ID in (self.rotation_id, rotation_id))
+        )
 
     @field_validator("resident_id", "rotation_id")
     @classmethod

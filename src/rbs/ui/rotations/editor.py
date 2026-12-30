@@ -16,7 +16,7 @@ from rbs.models.rotation import (
 )
 from rbs.models.schedule import Schedule
 from rbs.ui import master_detail, page_shells
-from rbs.ui.buttons import SECONDARY_BUTTON_PROPS, button_props
+from rbs.ui.buttons import export_buttons
 from rbs.ui.deferred_sections import defer_sections
 from rbs.ui.rotations.academic import _academic_configuration
 from rbs.ui.rotations.csv_export import build_rotations_csv, rotations_csv_filename
@@ -36,7 +36,7 @@ from rbs.ui.rotations.types import (
     SaveRotation,
     SelectRotation,
 )
-from rbs.ui.rotations.widgets import rotation_code_style
+from rbs.ui.rotations.widgets import rotation_directory_item
 
 __all__ = ["render_rotations_tab"]
 
@@ -95,43 +95,18 @@ def render_rotations_tab(
     ) as header_actions:
         assert header_actions is not None
         with header_actions:
-            ui.button(
-                "Export CSV",
-                icon="table_view",
-                on_click=export_csv,
-            ).props(button_props(SECONDARY_BUTTON_PROPS, "dense"))
-        with (
-            ui.tabs()
-            .props("dense no-caps align=left")
-            .classes("rbs-configuration-tabs w-full") as tabs
-        ):
-            summary_tab = ui.tab("rotation_summary", label="Summary")
-            rotations_tab = ui.tab("standard_rotations", label="Mandatory")
-            fmed_tab = ui.tab("fmed_configuration", label="FMED/Inpatient")
-            electives_tab = ui.tab("elective_configuration", label="Electives")
-            special_tab = ui.tab("special_configuration", label="Special")
-            academic_tab = ui.tab("academic_configuration", label="Academic")
-
-        section_tabs = {
-            "rotation_summary": summary_tab,
-            "standard_rotations": rotations_tab,
-            "fmed_configuration": fmed_tab,
-            "elective_configuration": electives_tab,
-            "special_configuration": special_tab,
-            "academic_configuration": academic_tab,
-        }
-
-        panels = {}
-        with (
-            ui.tab_panels(
-                tabs,
-                value=section_tabs.get(active_section, summary_tab),
-            )
-            .props("animated")
-            .classes("rbs-configuration-panels w-full")
-        ):
-            for name, tab in section_tabs.items():
-                panels[name] = ui.tab_panel(tab).classes("p-0 pt-4")
+            export_buttons(on_csv=export_csv)
+        tabs, panels = page_shells.configuration_sections(
+            {
+                "rotation_summary": "Summary",
+                "standard_rotations": "Mandatory",
+                "fmed_configuration": "FMED/Inpatient",
+                "elective_configuration": "Electives",
+                "special_configuration": "Special",
+                "academic_configuration": "Academic",
+            },
+            active_section=active_section,
+        )
 
         def render_section(name: str) -> None:
             if name == "rotation_summary":
@@ -211,22 +186,7 @@ def _rotation_directory(
     selected_rotation_id: str | None,
     on_select: SelectRotation,
 ) -> None:
-    from nicegui import ui
-
-    elements = master_detail.directory(
-        "Rotation directory",
-        search_label="Search rotations",
-        search_placeholder="Code, name, kind, or training level",
-        action_label="New rotation",
-        action_icon="add",
-        on_action=partial(on_select, NEW_MANDATORY_ROTATION_ID),
-    )
-    search = elements.search
-    directory = elements.body
-
-    def render_directory() -> None:
-        directory.clear()
-        query = str(search.value or "").strip().casefold()
+    def render_results(query: str) -> None:
         filtered = sorted(
             (
                 rotation
@@ -249,26 +209,26 @@ def _rotation_directory(
             ),
             key=rotation_display_sort_key,
         )
-        with directory:
-            if not filtered:
-                master_detail.empty_directory(
-                    icon="search_off",
-                    title="No matching rotations",
-                    description="Try a different code, name, kind, or training level.",
-                )
-                return
-            master_detail.directory_heading("Rotations by code", len(filtered))
-            with ui.list().props("separator").classes("w-full"):
-                for rotation in filtered:
-                    _rotation_list_item(
-                        rotation,
-                        selected_rotation_id,
-                        on_select,
-                        instance=instance,
-                    )
+        if not filtered:
+            master_detail.no_matches("rotations", "Try a different code, name, or training level.")
+            return
+        with master_detail.directory_group("Rotations by code", len(filtered)):
+            for rotation in filtered:
+                _rotation_list_item(rotation, selected_rotation_id, on_select, instance=instance)
 
-    search.on_value_change(lambda: render_directory())
-    render_directory()
+    master_detail.directory(
+        "Rotation directory",
+        search_label="Search rotations",
+        search_placeholder="Code, name, or training level",
+        action_label="New rotation",
+        action_icon="add",
+        on_action=partial(on_select, NEW_MANDATORY_ROTATION_ID),
+        render_results=render_results,
+        empty_message=None if rotations else (
+            "No mandatory rotations yet",
+            "Add a rotation to define its block lengths and training levels.",
+        ),
+    )
 
 
 def _rotation_list_item(
@@ -278,32 +238,17 @@ def _rotation_list_item(
     *,
     instance: SchedulerInput | None = None,
 ) -> None:
-    from nicegui import ui
-
-    classes = master_detail.selected_class(rotation.id == selected_rotation_id)
-    with (
-        ui.item(on_click=partial(on_select, rotation.id))
-        .props("clickable v-ripple")
-        .classes(classes)
-    ):
-        with ui.item_section().props("avatar"):
-            with (
-                ui.avatar(color=None)
-                .props("square")
-                .classes("rbs-rotation-code-avatar")
-                .style(rotation_code_style(rotation.color))
-            ):
-                ui.label(rotation.code).classes("rbs-rotation-code-text")
-        with ui.item_section():
-            ui.item_label(rotation.name).classes("rbs-type-section-title")
-            details = [
-                instance.training_level_code(rule.pgy)
-                if instance is not None
-                else default_training_level_code(rule.pgy)
-                for rule in rotation.pgy_rules
-            ]
-            if rotation.away:
-                details.append("Away")
-            ui.item_label(" · ".join(details)).props("caption")
-        with ui.item_section().props("side"):
-            ui.icon("chevron_right").props("size=20px").classes("rbs-text-subtle")
+    details = [
+        instance.training_level_code(rule.pgy)
+        if instance is not None
+        else default_training_level_code(rule.pgy)
+        for rule in rotation.pgy_rules
+    ]
+    if rotation.away:
+        details.append("Away")
+    rotation_directory_item(
+        rotation,
+        " · ".join(details),
+        selected=rotation.id == selected_rotation_id,
+        on_click=partial(on_select, rotation.id),
+    )

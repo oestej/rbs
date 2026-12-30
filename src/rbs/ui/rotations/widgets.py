@@ -9,7 +9,8 @@ from rbs.models.clinic import ALL_CLINIC_SITES
 from rbs.models.color_scheme import contrasting_text_color, normalize_hex_color
 from rbs.models.enums import RotationKind, Session, Weekday
 from rbs.models.instance import SchedulerInput
-from rbs.models.rotation import rotation_display_sort_key
+from rbs.models.rotation import Rotation, rotation_display_sort_key
+from rbs.ui import master_detail
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _CLINIC_WEEK,
@@ -25,6 +26,33 @@ def rotation_code_style(color: str) -> str:
     return (
         f"--rbs-rotation-code-color:{color};"
         f"--rbs-rotation-code-foreground:{contrasting_text_color(color)}"
+    )
+
+
+def rotation_directory_item(
+    rotation: Rotation,
+    summary: str,
+    *,
+    selected: bool,
+    on_click: Callable[[], None],
+) -> None:
+    from nicegui import ui
+
+    def render_avatar() -> None:
+        with (
+            ui.avatar(color=None)
+            .props("square")
+            .classes("rbs-rotation-code-avatar")
+            .style(rotation_code_style(rotation.color))
+        ):
+            ui.label(rotation.code).classes("rbs-rotation-code-text")
+
+    master_detail.directory_item(
+        rotation.name,
+        summary,
+        selected=selected,
+        on_click=on_click,
+        render_avatar=render_avatar,
     )
 
 

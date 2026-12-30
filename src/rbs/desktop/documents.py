@@ -12,7 +12,6 @@ into the shared application or document model.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -26,7 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Protocol
 
-from rbs.desktop.atomic_files import atomic_write_text
+from rbs.desktop.atomic_files import atomic_write_text, exclusive_file_lock
 from rbs.desktop.settings import DesktopSettingsFile
 from rbs.models.instance import SchedulerInput
 from rbs.models.rbsc import portable_case_payload, portable_catalog_payload
@@ -522,6 +521,11 @@ class DesktopDocumentController:
                 expected_workspace_revision=workspace.workspace_revision,
                 clear_sample=clear_sample,
             )
+            if len(payload.encode("utf-8")) > self.max_file_bytes:
+                raise ValueError(
+                    f"This document exceeds the {self.max_file_bytes / (1024 * 1024):g} MB "
+                    "file limit. Your previous file is unchanged."
+                )
             self._atomic_writer(destination, payload)
 
             if rebind:
@@ -742,20 +746,8 @@ def _exclusive_document_lock(destination: Path, lock_directory: Path | None):
         lock_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(lock_directory, 0o700)
 
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    locked = False
-    try:
-        if os.fstat(descriptor).st_size == 0:
-            os.write(descriptor, b"\0")
-        os.lseek(descriptor, 0, os.SEEK_SET)
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        locked = True
+    with exclusive_file_lock(lock_path):
         yield
-    finally:
-        if locked:
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def _document_lock_path(destination: Path, lock_directory: Path | None) -> Path:

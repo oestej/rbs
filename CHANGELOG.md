@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Schedule exports, directory actions, and settings are easier to find across
+  pages and on narrow screens. Removing a special rotation now asks you to
+  confirm its dates and affected residents first.
+
+### Fixed
+
+- Solves honor explicit weekly Clinic minimums, including weeks without an
+  eligible block. A resident can fill the year entirely with individual requirements.
+- A solve that runs out of time before completing the attending schedule keeps
+  the prior schedule. Completed weeks remain usable if only refinement times out.
+- **Data compatibility** — Older schedules with missing or extra curriculum
+  blocks or misplaced fixed Clinic blocks open as out of date for repair.
+  Placeholder electives can be locked manually or through today. Their dates
+  stay locked when switching back to named electives. File and solver formats
+  are unchanged, but earlier builds may reject a manual placeholder lock.
+- Moving or unlocking one block preserves unrelated exact placements and
+  grouping exemptions for the same resident.
+- Clinic calendars and exports leave newly placed blocks empty until sessions
+  are assigned and identify sessions whose clinic was removed. Clinic choices
+  now account for each resident's capacity points.
+- **Desktop** — Save and Save As protect existing files when the document would
+  exceed the opening limit. Opening another document refreshes solve readiness.
+  Edits in one window preserve unrelated preferences changed in another.
+- Browser Save and close recognizes successful saves. When the browser downloads
+  a file instead, RBS asks you to confirm that you received it before clearing
+  the unsaved-changes warning.
+- **Cloud** — Retention cleanup rechecks activity before removing an idle
+  workspace dataset and waits for edits in progress.
+
 ## [0.2.1] - 2026-11-06
 
 ### Added

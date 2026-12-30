@@ -19,6 +19,7 @@ from rbs.models.rotation import (
     Rotation,
 )
 from rbs.models.schedule import Schedule
+from rbs.ui import page_shells
 from rbs.ui.editor_common import (
     _academic_block_name,
     _academic_block_start_for_week,
@@ -41,6 +42,13 @@ def _rotation_summary(
 ) -> None:
     from nicegui import ui
 
+    if not instance.residents:
+        page_shells.empty_state(
+            icon="group_add",
+            title="No residents yet",
+            description="Add residents to see rotation totals by training level.",
+        )
+        return
     ui.html(
         _rotation_summary_html(
             instance,
@@ -113,7 +121,8 @@ def _rotation_summary_html(
             )
         sections.append(f'<tbody class="rbs-pgy-section">{"".join(rows)}</tbody>')
     return (
-        '<div class="rbs-grid-wrap rbs-rotation-summary-wrap">'
+        '<div class="rbs-grid-wrap rbs-rotation-summary-wrap" tabindex="0" '
+        'aria-label="Rotation totals by resident">'
         '<table class="rbs-grid rbs-rotation-summary-table">'
         '<colgroup><col class="pgy"><col class="resident">'
         '<col class="time"><col class="missing"><col class="time"><col class="time">'

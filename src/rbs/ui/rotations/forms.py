@@ -17,7 +17,7 @@ from rbs.models.rotation import (
     Rotation,
     rotation_display_sort_key,
 )
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
 from rbs.ui.buttons import (
     ICON_BUTTON_PROPS,
     PRIMARY_BUTTON_PROPS,
@@ -320,8 +320,7 @@ def _rotation_editor(
                     ui.tooltip("Close rotation editor")
         ui.separator()
         with (
-            ui.tabs()
-            .props("dense no-caps align=left inline-label mobile-arrows outside-arrows")
+            page_shells.section_tabs()
             .classes("rbs-rotation-editor-tabs w-full") as editor_tabs
         ):
             general_tab = ui.tab("rotation_general", label="General", icon="tune")

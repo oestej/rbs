@@ -125,7 +125,7 @@ class ClinicOccupant:
         text = self.display_label()
         if self.admin:
             return text + " · Admin"
-        if self.site is not None:
+        if self.site_name or self.site is not None:
             text += f" · {self.site_name or self.site}"
         return text
 
@@ -337,6 +337,7 @@ def occupancy(
             assignment,
             resident,
             instance,
+            working_draft=schedule.is_working_draft,
         ):
             occupant = replace(
                 occupant, capacity_points=instance.clinic_capacity_for_pgy(resident.pgy)
@@ -509,20 +510,29 @@ def _occupants_for(
     assignment: Assignment,
     resident: Resident,
     instance: SchedulerInput,
+    *,
+    working_draft: bool,
 ) -> list[tuple[ClinicOccupant, int, Weekday, Session]]:
     policy = instance.clinic_policy
+    if assignment.has_empty_clinic_schedule:
+        return []
     if any(slot.week is not None for slot in assignment.clinic_slots):
         rows: list[tuple[ClinicOccupant, int, Weekday, Session]] = []
         for slot in assignment.clinic_slots:
             if slot.week is None:
                 continue
+            # Reconciling a stale schedule clears removed sites while
+            # retaining their half-days. Leave them open for reassignment.
+            site = slot.site
+            if site is None and not working_draft:
+                site = policy.primary_site_id
             rows.append(
                 (
                     _occupant(
                         resident,
                         instance,
                         admin=slot.admin,
-                        site=None if slot.admin else (slot.site or policy.primary_site_id),
+                        site=None if slot.admin else site,
                         manual_override=slot.manual_override,
                     ),
                     slot.week,
@@ -596,7 +606,15 @@ def _occupant(
     manual_override: bool = False,
 ) -> ClinicOccupant:
     policy = instance.clinic_policy
-    site_config = None if admin or site is None else policy.site(site)
+    # A stale schedule can outlive its clinic. Keep the half-day visible
+    # without charging it to a different clinic's capacity.
+    removed = site is not None and site not in policy.site_ids
+    site_config = None if admin or site is None or removed else policy.site(site)
+    site_name = None
+    if not admin:
+        site_name = site_config.name if site_config else (
+            "Clinic removed" if removed else "Clinic unassigned"
+        )
     return ClinicOccupant(
         resident_id=resident.id,
         name=resident.name,
@@ -608,7 +626,7 @@ def _occupant(
         training_level_order=instance.training_level_sort_key(resident.pgy),
         admin=admin,
         site=site_config.id if site_config else None,
-        site_name=site_config.name if site_config else None,
+        site_name=site_name,
         site_color=site_config.color if site_config else None,
         site_light_color=site_config.light_color if site_config else None,
         manual_override=manual_override,

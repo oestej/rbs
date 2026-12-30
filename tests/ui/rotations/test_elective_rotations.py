@@ -465,7 +465,7 @@ def test_elective_configuration_ui_has_shared_properties_and_option_menus() -> N
     }
 
     assert "Shared elective properties" in text
-    assert "Available Electives" in text
+    assert "Elective directory" in text
     assert "Electives by code" in text
     assert "Addiction Medicine" in text
     assert "Night Float" in text

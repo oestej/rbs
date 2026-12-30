@@ -77,11 +77,7 @@ def test_attendings_tab_renders_an_empty_directory_and_new_action() -> None:
     }
 
     assert "Attendings" in labels
-    assert (
-        "Manage week-by-week attending schedules, preferred weekly patterns, category "
-        "targets, schedule dates, weekly overrides, and vacation."
-        in labels
-    )
+    assert "Manage attending schedules, weekly targets, preferences, and vacation." in labels
     assert "Attending directory" in labels
     assert "No attendings yet" in labels
     assert "Select an attending" in labels

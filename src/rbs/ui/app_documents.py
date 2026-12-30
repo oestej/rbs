@@ -9,6 +9,7 @@ from rbs.logging import (
 from rbs.models.instance import SchedulerInput
 from rbs.models.workspace import Workspace
 from rbs.product import ProductConfig
+from rbs.ui import page_shells
 from rbs.ui.app_branding import (
     ABOUT_COPYRIGHT_NOTICE,
     ABOUT_LICENSE_NOTICE,
@@ -172,6 +173,7 @@ def _save_button(
             .classes("rbs-save-button whitespace-nowrap")
         )
         session.save_button = None
+    save_button.tooltip("Save workspace")
     if workspace.is_sample:
         save_button.props("disable")
 
@@ -185,7 +187,7 @@ def _save_button(
             "color=white",
             "aria-label='Close workspace'",
         )
-    ).classes("rbs-close-button whitespace-nowrap")
+    ).classes("rbs-close-button whitespace-nowrap").tooltip("Close workspace")
 
     # Less frequent document/workspace commands stay with Save and Close, not
     # beside the views into the schedule.
@@ -223,19 +225,19 @@ def _open_about_dialog(product: ProductConfig) -> None:
     from nicegui import ui
 
     with (
-        ui.dialog() as dialog,
+        ui.dialog().props("aria-label='About RBS'") as dialog,
         ui.card().classes("rbs-popout-dialog rbs-branded-dialog rbs-about-dialog p-0 gap-0"),
     ):
         ui.button(icon="close", on_click=dialog.close).props(
-            "flat round dense aria-label='Close about dialog'"
-        ).classes("rbs-popout-close rbs-about-close")
+            button_props(ICON_BUTTON_PROPS, "aria-label='Close about dialog'")
+        ).classes("rbs-popout-close rbs-about-close").tooltip("Close about dialog")
         dialog_wordmark()
         ui.label(f"Version {__version__}").classes("rbs-about-version")
         ui.button(
             "View release notes",
             icon="new_releases",
             on_click=_open_release_notes_dialog,
-        ).props("flat no-caps").classes("rbs-about-release-notes-button")
+        ).props(TERTIARY_BUTTON_PROPS).classes("rbs-about-release-notes-button")
         ui.label(ABOUT_COPYRIGHT_NOTICE).classes("rbs-about-copyright")
         with ui.column().classes("rbs-about-licensing gap-3"):
             with ui.row().classes("rbs-about-licensing-heading items-center gap-2"):
@@ -246,7 +248,7 @@ def _open_about_dialog(product: ProductConfig) -> None:
                 "View license",
                 icon="description",
                 on_click=_open_application_license_dialog,
-            ).props("flat no-caps").classes("rbs-about-license-button")
+            ).props(TERTIARY_BUTTON_PROPS).classes("rbs-about-license-button")
             if product.bundles_third_party_licenses:
                 ui.separator().classes("rbs-about-license-divider")
                 with ui.column().classes("rbs-about-license-item gap-0"):
@@ -255,103 +257,90 @@ def _open_about_dialog(product: ProductConfig) -> None:
                         "View third-party licenses",
                         icon="description",
                         on_click=_open_third_party_licenses_dialog,
-                    ).props("flat no-caps").classes("rbs-about-notices-button")
+                    ).props(TERTIARY_BUTTON_PROPS).classes("rbs-about-notices-button")
+    dialog.open()
+
+
+def _open_document_viewer(
+    content: str,
+    *,
+    title: str,
+    intro: str,
+    close_label: str,
+    region_label: str,
+    dialog_classes: str,
+    markdown: bool = False,
+) -> None:
+    """Keep the title and close action visible while the document scrolls."""
+    from nicegui import ui
+
+    with (
+        ui.dialog() as dialog,
+        ui.card().classes(f"rbs-popout-dialog {dialog_classes} p-0 gap-0"),
+    ):
+        dialog.props["aria-label"] = title
+        with ui.row().classes("rbs-viewer-header items-start no-wrap"):
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label(title).classes("rbs-viewer-title")
+                ui.label(intro).classes("rbs-viewer-intro")
+            ui.button(icon="close", on_click=dialog.close).props(
+                button_props(ICON_BUTTON_PROPS, f"aria-label='{close_label}'")
+            ).classes("rbs-popout-close rbs-viewer-close").tooltip(close_label)
+        ui.separator().classes("rbs-viewer-divider")
+        with (
+            ui.scroll_area()
+            .props(f"role=region aria-label='{region_label}'")
+            .classes("rbs-viewer-scroll")
+        ):
+            if markdown:
+                ui.markdown(content, sanitize=True).classes("rbs-release-notes-markdown")
+            else:
+                ui.label(content).classes("rbs-third-party-text")
     dialog.open()
 
 
 def _open_application_license_dialog() -> None:
     """Show the full license governing RBS in the in-app text viewer."""
-    from nicegui import ui
-
-    # Resolve through app.py so tests and alternate packagings can replace the
-    # loader at the same stable seam used by the other bundled documents.
+    # Keep the bundled document loaders replaceable at their existing app seam.
     from rbs.ui import app as app_module
 
-    license_text = app_module.load_application_license()
-    with (
-        ui.dialog() as dialog,
-        ui.card().classes(
-            "rbs-popout-dialog rbs-third-party-dialog rbs-application-license-dialog p-0 gap-0"
-        ),
-    ):
-        with ui.row().classes("rbs-third-party-header items-start no-wrap"):
-            with ui.column().classes("gap-1"):
-                ui.label("Open Software License 3.0").classes("rbs-third-party-title")
-                ui.label("License terms governing RBS.").classes("rbs-third-party-intro")
-            ui.button(icon="close", on_click=dialog.close).props(
-                "flat round dense aria-label='Close RBS license'"
-            ).classes("rbs-popout-close rbs-third-party-close")
-        ui.separator().classes("rbs-third-party-divider")
-        with (
-            ui.scroll_area()
-            .props("role=region aria-label='RBS license text'")
-            .classes("rbs-third-party-scroll")
-        ):
-            ui.label(license_text).classes("rbs-third-party-text")
-    dialog.open()
+    _open_document_viewer(
+        app_module.load_application_license(),
+        title="Open Software License 3.0",
+        intro="License terms governing RBS.",
+        close_label="Close RBS license",
+        region_label="RBS license text",
+        dialog_classes="rbs-third-party-dialog rbs-application-license-dialog",
+    )
 
 
 def _open_release_notes_dialog() -> None:
     """Show the changelog bundled with this application build."""
-    from nicegui import ui
-
-    # Resolved through the app namespace (not a direct import) so the loader
-    # stays patchable where it was always patched: ``rbs.ui.app``.
     from rbs.ui import app as app_module
 
-    notes = app_module.load_release_notes()
-    with (
-        ui.dialog() as dialog,
-        ui.card().classes("rbs-popout-dialog rbs-release-notes-dialog p-0 gap-0"),
-    ):
-        with ui.row().classes("rbs-release-notes-header items-start no-wrap"):
-            with ui.column().classes("gap-1"):
-                ui.label("Release notes").classes("rbs-release-notes-title")
-                ui.label("Notable changes included with this build of RBS.").classes(
-                    "rbs-release-notes-intro"
-                )
-            ui.button(icon="close", on_click=dialog.close).props(
-                "flat round dense aria-label='Close release notes'"
-            ).classes("rbs-popout-close rbs-release-notes-close")
-        ui.separator().classes("rbs-release-notes-divider")
-        with (
-            ui.scroll_area()
-            .props("role=region aria-label='RBS release notes'")
-            .classes("rbs-release-notes-scroll")
-        ):
-            ui.markdown(notes, sanitize=True).classes("rbs-release-notes-markdown")
-    dialog.open()
+    _open_document_viewer(
+        app_module.load_release_notes(),
+        title="Release notes",
+        intro="Notable changes included with this build of RBS.",
+        close_label="Close release notes",
+        region_label="RBS release notes",
+        dialog_classes="rbs-release-notes-dialog",
+        markdown=True,
+    )
 
 
 def _open_third_party_licenses_dialog() -> None:
     """Show the generated dependency license and attribution files."""
-    from nicegui import ui
-
-    # Same patchable-namespace seam as _open_release_notes_dialog.
     from rbs.ui import app as app_module
 
-    notices = app_module.load_third_party_licenses()
-    with (
-        ui.dialog() as dialog,
-        ui.card().classes("rbs-popout-dialog rbs-third-party-dialog p-0 gap-0"),
-    ):
-        with ui.row().classes("rbs-third-party-header items-start no-wrap"):
-            with ui.column().classes("gap-1"):
-                ui.label("Third-party licenses").classes("rbs-third-party-title")
-                ui.label(
-                    "License terms and attributions for components bundled with RBS Desktop."
-                ).classes("rbs-third-party-intro")
-            ui.button(icon="close", on_click=dialog.close).props(
-                "flat round dense aria-label='Close third-party licenses'"
-            ).classes("rbs-popout-close rbs-third-party-close")
-        ui.separator().classes("rbs-third-party-divider")
-        with (
-            ui.scroll_area()
-            .props("role=region aria-label='Third-party license notices'")
-            .classes("rbs-third-party-scroll")
-        ):
-            ui.label(notices).classes("rbs-third-party-text")
-    dialog.open()
+    _open_document_viewer(
+        app_module.load_third_party_licenses(),
+        title="Third-party licenses",
+        intro="License terms and attributions for components bundled with RBS Desktop.",
+        close_label="Close third-party licenses",
+        region_label="Third-party license notices",
+        dialog_classes="rbs-third-party-dialog",
+    )
 
 
 def open_workspace_dialog(
@@ -387,11 +376,10 @@ def open_workspace_dialog(
                     "rbs-workspace-dialog-intro"
                 )
             ui.button(icon="close", on_click=dialog.close).props(
-                "flat round dense aria-label='Close workspace panel'"
+                button_props(ICON_BUTTON_PROPS, "aria-label='Close workspace panel'")
             ).classes("rbs-popout-close rbs-workspace-dialog-close")
         with (
-            ui.tabs()
-            .props("dense no-caps align=left")
+            page_shells.section_tabs()
             .classes("rbs-workspace-dialog-tabs w-full") as tabs
         ):
             general_tab = ui.tab("workspace_general", label="General")

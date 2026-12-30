@@ -1404,9 +1404,7 @@ def test_a_week_the_search_cannot_finish_is_reported_instead_of_aborting(monkeyp
     need = {(CLINIC, MON, AM): 1}
     monkeypatch.setattr(attending_assignment, "_build_and_solve", lambda *_a, **_k: None)
 
-    work, violated, short = _solve_week(problem, 1, facts, need, cp_model)
-
-    assert work == [] and violated and short == need
+    assert _solve_week(problem, 1, facts, need, cp_model) is None
 
 
 @pytest.mark.parametrize("first_status", [_ScriptedCpModel.UNKNOWN, _ScriptedCpModel.FEASIBLE])
@@ -1493,7 +1491,8 @@ def test_expired_attending_pass_preserves_locks_and_reports_uncovered_clinics(mo
 
     assert result.work == (locked,)
     assert result.uncovered == tuple(need.items())
-    assert result.relaxed_weeks == (1,)
+    assert result.unfinished_weeks == (1,)
+    assert result.relaxed_weeks == ()
 
 
 def test_engine_reserves_attending_time_within_the_configured_budget(monkeypatch) -> None:
@@ -1730,3 +1729,16 @@ def test_attending_refinement_does_not_claim_global_optimality(monkeypatch):
     assert result.meta.solver_status is SolverStatus.OPTIMAL
     assert result.meta.status is SolverStatus.FEASIBLE
     assert result.meta.postprocessed
+
+
+def test_expired_attending_baseline_without_clinic_demand_is_a_timeout():
+    from rbs.solver.core.cp_sat import _with_attending_work
+
+    problem = _problem([_one_week("one", "One", weekly_shift_targets=[_target(AC, 4, 4, FIXED)])])
+    result = _with_attending_work(
+        problem, _schedule(problem), attending_week_facts(problem),
+        options=blank_instance().solver, deadline=0,
+    )
+    assert result.meta.status is SolverStatus.UNKNOWN
+    assert [item.code for item in result.meta.diagnostics] == ["time_limit_exceeded"]
+    assert not result.is_working_draft

@@ -214,6 +214,8 @@ class WorkspaceSession:
 
     def reset_navigation(self, workspace_id: int | None) -> None:
         self.workspace_id = workspace_id
+        # Independent documents can reuse both the workspace ID and revision.
+        self._readiness = None
         self._leave_guard_baseline = None
         self._select_resident_in_directory = None
         self.resident_id = None

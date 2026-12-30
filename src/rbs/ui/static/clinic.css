@@ -258,18 +258,17 @@
 
 .rbs-clinic-person {
   display: block;
-  overflow: hidden;
   margin: 1px 0;
-  padding: 3px 6px;
+  padding: 2px var(--rbs-space-1);
   border: 3px solid transparent;
   border-radius: var(--rbs-radius-sm);
   background: var(--rbs-surface);
   color: var(--rbs-ink);
   font-size: var(--rbs-type-secondary-size);
-  line-height: 1.35;
+  line-height: var(--rbs-type-caption-leading);
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .rbs-clinic-person.admin {
@@ -288,9 +287,12 @@
   background: var(--rbs-clinic-site-tint);
 }
 
-.rbs-clinic-attending {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.rbs-clinic-training-level {
+  display: block;
+  color: var(--rbs-text-muted);
+  font-size: var(--rbs-type-micro-size);
+  line-height: var(--rbs-type-micro-leading);
+  font-weight: var(--rbs-weight-semibold);
 }
 
 .rbs-clinic-attending-work {
@@ -364,14 +366,8 @@
   color: var(--rbs-text);
 }
 
-.rbs-clinic-toolbar {
-  min-height: 42px;
-  padding: 2px 0 6px;
-  border-bottom: 1px solid var(--rbs-border-subtle);
-}
-
 .rbs-clinic-toolbar-key {
-  flex: 1 1 540px;
+  flex: 1 1 320px;
   width: auto !important;
 }
 
@@ -379,10 +375,9 @@
   margin: 0;
 }
 
-.rbs-clinic-toolbar-controls {
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-  margin-left: auto;
+.rbs-clinic-toolbar-key .rbs-clinic-swatch {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .rbs-clinic-view-toggle {
@@ -404,15 +399,27 @@
   box-shadow: var(--rbs-shadow-low);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 760px) {
   .rbs-clinic-toolbar-controls {
     width: 100%;
-    flex-wrap: wrap;
-    margin-left: 0;
+    justify-content: flex-end;
   }
-}
 
-@media (max-width: 760px) {
+  .rbs-clinic-view-toggle {
+    flex: 1 1 auto;
+  }
+
+  .rbs-clinic-view-toggle.q-btn-group > .q-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: var(--rbs-space-2);
+  }
+
+  .rbs-clinic-toolbar-controls .q-field {
+    flex: 1 1 124px;
+    min-width: 0;
+  }
+
   .rbs-clinic-training-level {
     display: none;
   }

@@ -58,8 +58,10 @@ Capacity checks respect each session's allowed clinics and its training level's
 capacity weight. Missing staffing leaves a required session visible as a solve
 problem; site allocation can rearrange flexible sessions to fit available seats.
 Dated closures and half-days when no clinic operates still cancel clinic sessions.
-Older saved schedules missing required sessions open as out of date, preserving
-their assignments until they can be repaired.
+Older saved schedules missing required sessions, with incorrect curriculum
+counts, or with misplaced fixed Clinic blocks open as out of date. Their
+assignments remain available for repair. After removing a clinic, check the
+resident sessions marked **Clinic removed** and reassign them to a staffed site.
 The weekly total does not add precepting beyond resident demand. If other
 configured work cannot fill the total, Schedule checks report the shortfall.
 Fixed precepting minimums, hand-entered work, and locks still apply even
@@ -78,6 +80,9 @@ Closing a workspace in the browser build deletes it permanently. Clean
 workspaces close at once; unsaved changes get a confirmation dialog whose
 destructive button arms after a short countdown. Opening a file always *adds*
 it alongside what is already open — never a replace.
+When a browser uses a download for Save, check that the file finished
+downloading before confirming. Cancelling leaves the workspace open and
+preserves the warning about unsaved changes.
 
 ## Commands
 
@@ -126,6 +131,8 @@ retention.
 
 Desktop keeps application preferences (palette, solver tuning, auto-locking) in
 a validated `settings.json` under `~/Library/Application Support/RBS Desktop`.
+Separate windows merge changes to individual preferences. Desktop checks the
+32 MiB document limit before replacing a file as well as when opening it.
 Unsaved work survives a crash via a private checkpoint that is recovered once
 and removed on orderly exit. Diagnostics live in
 `~/Library/Logs/RBS Desktop` with a **Help → Export Logs…** ZIP for support
@@ -146,6 +153,10 @@ already exist in `rbs.cloud` and surface in the UI behind `rbs ui --cloud`.
   attending work into week-specific schedules, and version 12 drops the retired
   minimum Attending Clinic days setting). Migrated attendings are eligible
   at all attending-managed clinics already in their workspace. Earlier versions are rejected.
+  A manual lock on a placeholder elective saves its dates using the existing
+  placeholder rotation ID. After turning placeholders off, those dates still
+  require an elective. Previously named locks keep their original service.
+  Older builds and solver binaries may reject a manual placeholder lock.
 - Constraint catalogs (rotations, curricula, clinic policy) are schema v10
   (v8 and v9 migrate automatically); `data/catalog.json` is the bundled default.
 - Clinic block training-level rules set `capacity_per_resident` (positive integer,
@@ -178,7 +189,9 @@ infeasibility probes share one solve deadline. Retries receive reserved time;
 a timeout is not proof that the program's rules conflict. Portfolio candidates
 remain available until one has completed attending assignment and passed final
 validation. Attending refinement retains completed baseline weeks when time
-runs out. Small-model optimization records achieved costs and proven bounds
+runs out. If any week still lacks a baseline, the solve reports a timeout and
+the workspace keeps its previous schedule. Small-model optimization records
+achieved costs and proven bounds
 separately: bounded tier improvements do not imply global optimality.
 
 Local and hosted process clients apply a watchdog of the configured solve time
