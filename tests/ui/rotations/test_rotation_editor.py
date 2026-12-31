@@ -318,7 +318,7 @@ def test_mandatory_directory_exposes_new_rotation_editor() -> None:
     # No separate add screen: creation shares the full-screen editor.
     assert not any(element.__class__.__name__ == "Dialog" for element in created)
     assert "New mandatory rotation" in text
-    assert "Creating" in text
+    assert "Creating" not in text
     assert "Available to PGY 1" in text
     assert "Required for PGY 1" not in text
     assert "New rotation" in button_labels
@@ -347,6 +347,39 @@ def test_new_rotation_block_configurations_default_to_two_weeks() -> None:
 
     assert [config["duration_weeks"] for config in rule["block_configs"]] == [1, 2]
     assert refreshes == [True, True]
+
+
+def test_new_level_displays_the_mandatory_default_and_tracks_elective_options() -> None:
+    from nicegui import ui
+
+    instance = sample_instance()
+    with ui.column() as page:
+        _rotation_editor(instance, None, on_cancel=lambda: None, on_save=lambda *_: None)
+    repeat = next(
+        e for e in page.descendants()
+        if isinstance(e, ui.checkbox) and e.text == "Can be taken more than once as an elective"
+    )
+    assert not repeat.parent_slot.parent.visible
+    level_name = instance.training_level_name(instance.training_level_ids[0])
+    available = next(
+        e for e in page.descendants()
+        if isinstance(e, ui.checkbox) and e.text == f"Available to {level_name}"
+    )
+    available.value = True
+    level = next(
+        e for e in page.descendants() if isinstance(e, ui.expansion) and e.text == level_name
+    )
+    mode = next(e for e in level.descendants() if isinstance(e, ui.toggle))
+    count = next(e for e in level.descendants() if e.props.get("label") == "Blocks per resident")
+    assert mode.value == "Mandatory" and count.enabled and count.value == 1
+    assert level.props["caption"] == "Required 1 × 2 weeks"
+    mode.value = "Both"
+    count.value = 2
+    assert repeat.parent_slot.parent.visible
+    assert level.props["caption"] == "Required 2 × 2 weeks · Elective 2 weeks"
+    mode.value = "Mandatory"
+    assert not repeat.parent_slot.parent.visible
+    assert level.props["caption"] == "Required 2 × 2 weeks"
 
 
 def test_mandatory_rotation_remove_requires_confirmation() -> None:
@@ -473,12 +506,9 @@ def test_rotation_editor_uses_task_focused_tabs_and_sticky_actions() -> None:
         "Configure availability, staffing, placement, and block formats for each training year."
         not in text
     )
-    assert (
-        "A training-level minimum applies in every academic week. Year limits do not replace "
-        "the overall rotation limits above. If a training year has no maximum, Maximum total "
-        "residents still applies. Vacation allowance is set per block format." in text
-    )
-    assert "Minimum total residents each week" in field_labels
+    assert "These limits apply every academic week across all training levels." in text
+    assert "Each level’s weekly limits apply alongside the overall limits." in text
+    assert "Minimum total residents" in field_labels
     assert any(
         isinstance(label, str)
         and label.startswith("Minimum ")
@@ -727,7 +757,7 @@ def test_clinic_overlay_primary_controls_share_one_row() -> None:
     primary = [
         element
         for element in created
-        if element._props.get("label") == "Half days per week"
+        if element._props.get("label") == "Half-days per week"
         or element._props.get("label") == "Admin half-days per week"
         or getattr(element, "_text", None)
         in {
@@ -1837,7 +1867,7 @@ def test_clinic_editor_is_large_and_keeps_internal_id_hidden() -> None:
     assert {"Details", "Allocation", "Staffing & capacity", "Exceptions"} <= (
         clinic_editor_tabs
     )
-    assert any(getattr(element, "_text", None) == "Edit Clinic · Maple" for element in created)
+    assert any(getattr(element, "_text", None) == "Edit clinic · Maple" for element in created)
     tab_bar = next(
         element
         for element in created
@@ -3857,7 +3887,7 @@ def test_standard_rotation_editor_saves_a_changed_block_length() -> None:
     ] == [(2, 1)]
 
 
-def test_block_config_rows_stay_on_one_line() -> None:
+def test_block_config_rows_wrap_when_the_editor_narrows() -> None:
     from nicegui import ui
 
     from rbs.ui.rotations.forms import _rotation_editor
@@ -3879,7 +3909,7 @@ def test_block_config_rows_stay_on_one_line() -> None:
     ]
 
     assert rows
-    assert all("flex-nowrap" in getattr(element, "_classes", []) for element in rows)
+    assert all("flex-wrap" in element._classes for element in rows)
 
 
 def test_standard_rotation_editor_offers_a_per_year_weeks_cap() -> None:
@@ -4064,11 +4094,10 @@ def test_standard_rotation_editor_shows_blocks_per_resident() -> None:
         == ["Mandatory", "Elective", "Both"]
         for toggle in toggles
     )
-    assert any(
-        getattr(element, "_text", None) == "Set each block shape to Mandatory, Elective, or Both, "
-        "then set how many mandatory blocks each resident takes."
-        for element in created
-    )
+    assert {
+        element.props.get("target") for element in created
+        if isinstance(element, ui.tooltip) and "counts mandatory blocks" in element.text
+    } == {f"#{toggle.html_id}" for toggle in toggles}
     assert not any(
         str(getattr(element, "_text", None)).startswith("Available to")
         and str(getattr(element, "_text", None)).endswith("as an elective")
@@ -4391,7 +4420,6 @@ def test_section_switch_preserves_dirty_editor() -> None:
     survive the switch and still prompt on close or directory navigation.
     """
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     instance = sample_instance()
     selections: list = []
@@ -4426,14 +4454,7 @@ def test_section_switch_preserves_dirty_editor() -> None:
         and "rbs-configuration-tabs" in getattr(element, "_classes", [])
     )
     switched = set(ui.context.client.elements)
-    event = ValueChangeEventArguments(
-        sender=section_tabs,
-        client=section_tabs.client,
-        value="elective_configuration",
-        previous_value="standard_rotations",
-    )
-    for handler in list(section_tabs._change_handlers):
-        handler(event)
+    section_tabs.set_value("elective_configuration")
 
     assert sections[-1] == "elective_configuration"
     assert selections == []

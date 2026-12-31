@@ -66,16 +66,20 @@ def test_schedule_pages_share_the_canvas_header_and_toolbar_order() -> None:
         and element._text == "Show past weeks"
         for element in block_elements
     )
-    block_controls = next(
-        element
-        for element in block_elements
-        if "rbs-schedule-heading-actions" in getattr(element, "_classes", [])
-    )
-    assert [
-        child.__class__.__name__ for child in block_controls.default_slot.children
-    ] == ["Checkbox", "Button"]
-    assert block_controls.default_slot.children[-1]._props.get("label") == "Export to PDF"
-    assert "rbs-schedule-heading-row" in block_controls.parent_slot.parent._classes
+    def header_exports(elements):
+        controls = next(
+            element
+            for element in elements
+            if "rbs-page-heading-actions" in getattr(element, "_classes", [])
+        )
+        assert "rbs-page-heading-row" in controls.parent_slot.parent._classes
+        past, exports = controls.default_slot.children
+        assert past._text == "Show past weeks"
+        assert "rbs-export-actions" in exports._classes
+        assert all(button._props["outline"] for button in exports.default_slot.children)
+        return [button._props["label"] for button in exports.default_slot.children]
+
+    assert header_exports(block_elements) == ["Export PDF"]
     assert not any(
         "rbs-page-toolbar" in getattr(element, "_classes", []) for element in block_elements
     )
@@ -100,7 +104,41 @@ def test_schedule_pages_share_the_canvas_header_and_toolbar_order() -> None:
         child.__class__.__name__ for child in controls.default_slot.children
         if child.__class__.__name__ != "Tooltip"
     ]
-    assert control_kinds == ["Checkbox", "ClinicViewToggle", "Select", "Button", "Button"]
+    assert header_exports(clinic_elements) == ["Export CSV", "Export PDF"]
+    assert control_kinds == ["ClinicViewToggle", "Select"]
+
+
+def test_blank_schedule_opens_resident_directory_through_existing_navigation() -> None:
+    from nicegui import ui
+
+    from rbs.catalog import blank_instance
+    from rbs.ui.app_shell import _render_block_schedule, _workspace_navigation
+
+    with ui.column() as page:
+        session = SimpleNamespace(navigation=_workspace_navigation())
+        workspace = SimpleNamespace(instance=blank_instance(), latest_schedule=None)
+        _render_block_schedule(session, workspace)
+
+    assert not any(isinstance(element, ui.checkbox) for element in page.descendants())
+    assert any(getattr(e, "_text", None) == "No residents yet" for e in page.descendants())
+    action = next(e for e in page.descendants() if e.props.get("label") == "Go to residents")
+    next(iter(action._event_listeners.values())).handler(None)
+    assert session.navigation.tabs.value is session.navigation.residents
+
+
+def test_configuration_sections_keep_the_selected_panel_and_offer_scroll_arrows() -> None:
+    from nicegui import ui
+
+    from rbs.ui.page_shells import configuration_sections
+
+    labels = {"general": "General", "rules": "Rules"}
+    for selection, expected in (("rules", "rules"), ("missing", "general")):
+        with ui.column() as page:
+            tabs, panels = configuration_sections(labels, active_section=selection)
+        container = next(e for e in page.descendants() if isinstance(e, ui.tab_panels))
+        assert tabs.props["mobile-arrows"] and tabs.props["outside-arrows"]
+        assert container.props["model-value"] == expected
+        assert list(panels) == list(labels)
 
 
 def test_csv_export_uses_native_document_file_picker(monkeypatch, tmp_path) -> None:
@@ -810,6 +848,11 @@ def test_settings_keeps_scheduling_behaviour_and_gives_up_the_workspace(tmp_path
         "Automatically lock blocks, clinic sessions, and attending work through today"
         in checkbox_labels
     )
+    sections = [e for e in created if "rbs-settings-card" in e.classes]
+    assert [
+        next(e._text for e in section.descendants() if e.props.get("role") == "heading")
+        for section in sections
+    ] == ["Annual calendar", "Automatic schedule locking", "Elective assignments"]
     assert "Institutional color scheme" not in labels
     assert not {"Save settings", "Load settings"} & buttons
     assert not any(
@@ -984,7 +1027,6 @@ def test_general_settings_leads_with_the_annual_calendar(tmp_path) -> None:
     from datetime import timedelta
 
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.catalog import sample_instance
     from rbs.store import Store
@@ -1029,14 +1071,6 @@ def test_general_settings_leads_with_the_annual_calendar(tmp_path) -> None:
 
     new_start = current + timedelta(weeks=1)
     week_start.value = new_start.isoformat()
-    event = ValueChangeEventArguments(
-        sender=week_start,
-        client=week_start.client,
-        value=new_start.isoformat(),
-        previous_value=current.isoformat(),
-    )
-    for handler in week_start._change_handlers:
-        handler(event)
 
     assert store.get(workspace.id).instance.calendar.first_week_start == new_start
 
@@ -1499,10 +1533,9 @@ def test_advanced_settings_exposes_every_objective_weight(tmp_path) -> None:
         for element in created
         if element.__class__.__name__ == "Label"
     }
-    assert (
-        "Off keeps every rotation assignment inside Block A/1 through Block M/13. "
-        "Turning it on can mean a more complex schedule, but possibly a more optimal one."
-    ) in labels
+    assert "When this is off, each rotation must fit within a single four-week block." in labels
+    assert any(text and "Each limit you enter is a hard rule" in text for text in labels)
+    assert any(text and "These are preferences" in text for text in labels)
     assert not any(
         text and "Attempts race independent seeds" in text
         for text in labels
@@ -2149,7 +2182,6 @@ def test_first_tab_visit_renders_a_stale_panel(tmp_path) -> None:
 
 def test_ranking_electives_redraws_one_resident_not_the_whole_directory(tmp_path) -> None:
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.catalog import sample_instance
     from rbs.store import Store
@@ -2194,11 +2226,6 @@ def test_ranking_electives_redraws_one_resident_not_the_whole_directory(tmp_path
     def choose(value: str) -> None:
         select = live(lambda element: element.__class__.__name__ == "Select")[-1]
         select.value = value
-        for listener in select._event_listeners.values():
-            if listener.type == "update:model-value":
-                listener.handler(
-                    ValueChangeEventArguments(sender=select, client=select.client, value=value)
-                )
 
     options = list(elective_preference_options(instance, instance.residents_by_id[resident_id]))
     directory_before = {id(element) for element in directory_items()}
@@ -2244,7 +2271,7 @@ def test_block_context_menu_navigates_to_selected_resident_and_rotation() -> Non
     created = _created_elements(before)
     items = [element for element in created if element.__class__.__name__ == "MenuItem"]
     assert [item.default_slot.children[0]._text for item in items] == [
-        "Go to Resident", "Go to Rotation",
+        "Go to resident", "Go to rotation",
     ]
     select = next(iter(board._event_listeners.values())).handler
     select(SimpleNamespace(args={"resident_id": resident.id, "rotation_id": "clinic", "week": 9}))

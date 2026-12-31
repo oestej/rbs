@@ -825,3 +825,83 @@ def test_recovery_can_checkpoint_back_to_the_same_draft_path(tmp_path) -> None:
     assert Store(stale).list()[0].name == "Same-path copy"
     assert controller.path is None
     assert controller.dirty
+
+
+@pytest.mark.parametrize("save_as", [False, True])
+def test_oversize_save_preserves_original_file_and_binding(tmp_path, save_as):
+    source = _document(tmp_path / "source.rbsc")
+    original = source.read_bytes()
+    dest = tmp_path / "copy.rbsc"
+    controller = DesktopDocumentController(
+        _store(tmp_path / "desk.sqlite"), Dialogs(save_path=dest),
+        max_file_bytes=len(original) + 50,
+    )
+    ws = controller.load(source)
+    controller.store.rename(ws.id, "B" * 200, expected_workspace_revision=ws.workspace_revision)
+    with pytest.raises(ValueError, match="file limit"):
+        asyncio.run(controller.save_as() if save_as else controller.save())
+    assert controller.path == source and controller.dirty
+    assert source.read_bytes() == original
+    assert not dest.exists()
+
+
+def test_readiness_recomputed_on_desktop_document_switch(tmp_path):
+    from rbs.ui.app_status import session_readiness
+
+    db = _store(tmp_path / "desk.sqlite")
+    controller = DesktopDocumentController(db, Dialogs())
+    session = WorkspaceSession(db)
+    for i in range(2):
+        raw = sample_instance().model_dump(mode="json")
+        if i:
+            raw["requirements"][0]["blocks"].pop()
+        source = _store(tmp_path / f"source{i}.sqlite")
+        ws = source.create("QA", SchedulerInput.model_validate(raw))
+        doc = tmp_path / f"qa{i}.rbsc"
+        doc.write_text(source.export_workspace_rbsc(ws.id), encoding="utf-8")
+        opened = controller.load(doc)
+        session.reset_navigation(opened.id)
+        assert session_readiness(session, opened).ready == (i == 0)
+
+
+def test_unrelated_second_window_edit_preserves_solver_preferences(tmp_path):
+    from rbs.models.resident import Resident
+    from rbs.ui.residents.ops import add_resident
+
+    path = tmp_path / "settings.json"
+
+    def start(i):
+        db = _store(tmp_path / f"qa{i}.sqlite")
+        docs = DesktopDocumentController(
+            db, Dialogs(), application_settings=DesktopSettingsFile(path)
+        )
+        ws = docs.new()
+        return WorkspaceSession(
+            db, workspace_host=LocalHost(db, document_io=docs), workspace_id=ws.id
+        )
+
+    a, b = start(1), start(2)
+    ws = a.workspace()
+    a.persist_instance(
+        ws,
+        ws.instance.revised(solver=ws.instance.solver.revised(time_limit_seconds=101)),
+        impact=InstanceEditImpact.APPLICATION_PREFERENCE,
+    )
+    assert DesktopSettingsFile(path).settings.solver.time_limit_seconds == 101
+    ws = b.workspace()
+    b.persist_instance(
+        ws,
+        add_resident(
+            ws.instance,
+            Resident(id="resident-001", name="A", pgy=ws.instance.training_level_ids[0]),
+        ),
+    )
+    assert DesktopSettingsFile(path).settings.solver.time_limit_seconds == 101
+    ws = b.workspace()
+    b.persist_instance(
+        ws, ws.instance.revised(lock_through_today=True),
+        impact=InstanceEditImpact.APPLICATION_PREFERENCE,
+    )
+    merged = DesktopSettingsFile(path).settings
+    assert merged.solver.time_limit_seconds == 101
+    assert merged.lock_through_today

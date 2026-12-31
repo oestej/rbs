@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from rbs.ui.buttons import PRIMARY_BUTTON_PROPS, TERTIARY_BUTTON_PROPS, button_props
+from rbs.ui.confirmations import confirmation_actions
+
 
 def confirm_close_editor(
     *,
@@ -17,11 +20,11 @@ def confirm_close_editor(
     """Ask how to handle local changes before an editor is left."""
     from nicegui import ui
 
-    with ui.dialog() as dialog, ui.card().classes("w-full max-w-lg gap-4 p-5"):
-        ui.label("Discard unsaved changes?").classes("rbs-type-dialog-title")
-        ui.label(f"Changes to {subject} will be lost unless you save them.").classes(
-            "rbs-type-body rbs-text-muted"
-        )
+    with confirmation_actions(
+        "Discard unsaved changes?",
+        f"Changes to {subject} will be lost unless you save them.",
+        wrap=False,
+    ) as dialog:
 
         def discard() -> None:
             dialog.close()
@@ -33,15 +36,11 @@ def confirm_close_editor(
             dialog.close()
             on_save_click()
 
-        with ui.row().classes("w-full flex-nowrap justify-end gap-2"):
-            ui.button("Keep editing", on_click=dialog.close).props("flat no-caps")
-            ui.button("Discard changes", on_click=discard).props(
-                "flat no-caps color=negative"
-            )
-            ui.button(save_label, icon=save_icon, on_click=save_and_leave).props(
-                "unelevated no-caps"
-            )
-    dialog.open()
+        ui.button("Keep editing", on_click=dialog.close).props(TERTIARY_BUTTON_PROPS)
+        ui.button("Discard changes", on_click=discard).props(
+            button_props(TERTIARY_BUTTON_PROPS, "color=negative")
+        )
+        ui.button(save_label, icon=save_icon, on_click=save_and_leave).props(PRIMARY_BUTTON_PROPS)
 
 
 @dataclass
@@ -62,8 +61,10 @@ class EditorGuard:
 def confirm_guarded_navigation(
     guard: EditorGuard | None,
     proceed: Callable[[], None],
+    *,
+    proceed_after_save: bool = True,
 ) -> None:
-    """Navigate immediately when clean, or resolve a dirty draft first."""
+    """Resolve a draft before navigation. Saving can itself close the editor."""
     if guard is None or guard.is_dirty is None or not guard.is_dirty():
         proceed()
         return
@@ -74,7 +75,7 @@ def confirm_guarded_navigation(
 
     def save_and_continue() -> None:
         saver = guard.save
-        if saver is not None and saver():
+        if saver is not None and saver() and proceed_after_save:
             proceed()
 
     confirm_close_editor(

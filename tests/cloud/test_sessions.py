@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -305,3 +306,79 @@ def test_a_hosted_desk_is_capped(tmp_path) -> None:
 
     with pytest.raises(DeskFullError):
         store.create("Three", sample_instance())
+
+
+def test_sweep_preserves_a_dataset_edited_after_selection(cloud, monkeypatch):
+    _, control, registry, _, config = cloud
+    store = registry.store_for(ALICE.subject, now=NOW)
+    ws = store.create("Original", sample_instance())
+    record = control.find_dataset(ALICE.subject)
+    now = datetime.now(UTC)
+    control.touch(record.id, now=now - config.retention - timedelta(days=1))
+    select = control.evictable
+
+    def edit_before_retirement(*, now):
+        candidates = select(now=now)
+        assert [item.id for item in candidates] == [record.id]
+        store.rename(ws.id, "Edited", expected_workspace_revision=ws.workspace_revision)
+        return candidates
+
+    monkeypatch.setattr(control, "evictable", edit_before_retirement)
+    assert registry.sweep(now=now) == 0
+    assert store.get(ws.id).name == "Edited"
+    assert control.eviction_notice(ALICE.subject, now=now) is None
+
+
+def test_sweep_waits_for_commit_activity_from_another_registry(cloud, monkeypatch):
+    _, control, registry, _, config = cloud
+    other_control = ControlPlane(config.control_db, config)
+    other = SessionRegistry(other_control, config)
+    store = registry.store_for(ALICE.subject, now=NOW)
+    ws = store.create("Original", sample_instance())
+    record = control.find_dataset(ALICE.subject)
+    now = datetime.now(UTC)
+    control.touch(record.id, now=now - config.retention - timedelta(days=1))
+    committed = threading.Event()
+    selected = threading.Event()
+    release = threading.Event()
+    touch = control.touch
+    select = other_control.evictable
+
+    def signal_selection(*, now):
+        records = select(now=now)
+        assert [item.id for item in records] == [record.id]
+        selected.set()
+        return records
+
+    def delayed_touch(*args, **kwargs):
+        committed.set()
+        assert release.wait(timeout=5)
+        touch(*args, **kwargs)
+
+    monkeypatch.setattr(control, "touch", delayed_touch)
+    monkeypatch.setattr(other_control, "evictable", signal_selection)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        edit = workers.submit(
+            store.rename, ws.id, "New name", expected_workspace_revision=ws.workspace_revision,
+        )
+        assert committed.wait(timeout=5)
+        sweep = workers.submit(other.sweep, now=now)
+        try:
+            assert selected.wait(timeout=5)
+            assert not sweep.done()
+        finally:
+            release.set()
+        assert sweep.result(timeout=5) == 0
+        assert edit.result(timeout=5).name == "New name"
+    assert store.get(ws.id).name == "New name"
+
+
+def test_sweep_in_another_registry_cannot_resurrect_an_expired_file(cloud):
+    _, control, registry, _, config = cloud
+    store = registry.store_for(ALICE.subject, now=NOW)
+    other = SessionRegistry(ControlPlane(config.control_db, config), config)
+    assert other.sweep(now=NOW + config.retention + timedelta(days=1)) == 1
+    with pytest.raises(StoreInvalidatedError):
+        store.list()
+    assert not store.path.exists()

@@ -17,12 +17,11 @@ from rbs.models.rotation import (
     Rotation,
     rotation_display_sort_key,
 )
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
 from rbs.ui.buttons import (
-    ICON_BUTTON_PROPS,
+    DESTRUCTIVE_ICON_BUTTON_PROPS,
     PRIMARY_BUTTON_PROPS,
     TERTIARY_BUTTON_PROPS,
-    button_props,
 )
 from rbs.ui.clinic.ops import (
     _default_clinic_rule,
@@ -67,7 +66,6 @@ from rbs.ui.rotations.overrides import (
 from rbs.ui.rotations.summary import (
     _elective_policy_summary_chips,
     _rotation_clinic_overview,
-    _rotation_identity,
     _rotation_operational_overview,
     _rotation_pgy_overview,
     _rotation_requirement_label,
@@ -294,57 +292,37 @@ def _rotation_editor(
             on_save_click=save,
         )
 
-    with master_detail.detail_card():
-        with ui.row().classes(
-            "rbs-rotation-detail-header w-full items-center justify-between gap-3 p-5"
-        ):
-            if creating:
-                with ui.column().classes("min-w-0 gap-1"):
-                    with ui.row().classes("items-center gap-2"):
-                        ui.label("New mandatory rotation").classes("rbs-type-page-title")
-                        ui.badge("Creating", color="secondary").props("outline")
-            else:
-                _rotation_identity(rotation, instance=instance, editing=True)
-            with ui.row().classes("items-center gap-2"):
-                ui.button(
-                    save_label,
-                    icon=save_icon,
-                    on_click=save,
-                ).props("unelevated no-caps")
-                with ui.button(icon="close", on_click=request_close).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Close rotation editor'",
-                    )
-                ):
-                    ui.tooltip("Close rotation editor")
-        ui.separator()
+    with master_detail.editor_card(
+        "New mandatory rotation" if rotation is None else f"Edit rotation · {rotation.name}",
+        save_label=save_label,
+        save_icon=save_icon,
+        on_save=save,
+        close_label="Close rotation editor",
+        on_close=request_close,
+    ):
         with (
-            ui.tabs()
-            .props("dense no-caps align=left inline-label mobile-arrows outside-arrows")
+            page_shells.section_tabs()
             .classes("rbs-rotation-editor-tabs w-full") as editor_tabs
         ):
-            general_tab = ui.tab("rotation_general", label="General", icon="tune")
+            general_tab = ui.tab("rotation_general", label="General")
             pgy_tab = ui.tab(
                 "rotation_pgy",
                 label="Training-level rules",
-                icon="groups",
             )
-            clinic_tab = ui.tab("rotation_clinic", label="Clinic", icon="event_available")
+            clinic_tab = ui.tab("rotation_clinic", label="Clinic")
             availability_tab = (
-                ui.tab("rotation_availability", label="Availability", icon="event_busy")
+                ui.tab("rotation_availability", label="Availability")
                 if elective_option is not None
                 else None
             )
             # Exceptions reference a saved rotation, so a rotation being
             # created has no Advanced tab yet.
             advanced_tab = (
-                None if creating else ui.tab("rotation_advanced", label="Advanced", icon="settings")
+                None if creating else ui.tab("rotation_advanced", label="Advanced")
             )
 
         with (
-            ui.tab_panels(editor_tabs, value=general_tab)
-            .props("animated")
+            ui.tab_panels(editor_tabs, value=general_tab, animated=False)
             .classes("rbs-rotation-editor-panels w-full")
         ):
             with ui.tab_panel(general_tab).classes("p-0"):
@@ -357,11 +335,6 @@ def _rotation_editor(
 
             with ui.tab_panel(pgy_tab).classes("p-0"):
                 with ui.column().classes("w-full gap-4 p-5"):
-                    ui.label("Training-level rules").classes("rbs-type-section-title")
-                    ui.label(
-                        "Set each block shape to Mandatory, Elective, or Both, "
-                        "then set how many mandatory blocks each resident takes."
-                    ).classes("rbs-type-caption rbs-text-muted")
                     refresh_repeatable = _elective_repeatable_header(elective_draft)
                     _staffing_and_blocks(
                         instance,
@@ -375,13 +348,7 @@ def _rotation_editor(
 
             with ui.tab_panel(clinic_tab).classes("p-0"):
                 with ui.column().classes("w-full gap-4 p-5"):
-                    with ui.column().classes("gap-0"):
-                        ui.label("Continuity clinic").classes("rbs-type-section-title")
-                        ui.label(
-                            "Choose the weekly clinic workload, allowed half-days, sites, "
-                            "and preferred times."
-                        ).classes("rbs-type-caption rbs-text-muted")
-                    clinic_editor = ui.column().classes("w-full")
+                    clinic_editor = ui.column().classes("w-full min-w-0")
                     render_clinic_editor()
 
             if availability_tab is not None:
@@ -403,12 +370,6 @@ def _rotation_editor(
             if advanced_tab is not None and rotation is not None:
                 with ui.tab_panel(advanced_tab).classes("p-0"):
                     with ui.column().classes("w-full gap-4 p-5"):
-                        with ui.column().classes("gap-0"):
-                            ui.label("Advanced rules").classes("rbs-type-section-title")
-                            ui.label(
-                                "Configure resident-specific exceptions without changing the "
-                                "training-level curriculum."
-                            ).classes("rbs-type-caption rbs-text-muted")
                         exceptions = len(resident_override_drafts) + len(resident_waiver_drafts)
                         with ui.expansion(
                             "Individual exceptions",
@@ -423,12 +384,9 @@ def _rotation_editor(
                                 resident_waiver_drafts,
                             )
 
-        with ui.row().classes(
-            "rbs-rotation-editor-actions w-full items-center justify-end gap-2 px-5 py-3"
-        ):
-            save_error = ui.label().classes(
-                "rbs-rotation-save-error min-w-0 flex-1 rbs-type-caption rbs-text-danger"
-            )
+        save_error = ui.label().props("role=alert").classes(
+            "rbs-rotation-editor-actions w-full px-5 py-3 rbs-type-secondary rbs-text-danger"
+        )
 
     initial_editor_state.update(deepcopy(current_editor_state()))
     if guard is not None:
@@ -452,65 +410,49 @@ def _core_settings(
     if draft.get("away") or not _draft_has_clinic_configuration(draft):
         draft["no_clinic_hours"] = True
 
-    with ui.column().classes("w-full gap-3"):
-        ui.label("Core settings").classes("rbs-type-section-title")
-        with ui.row().classes("w-full items-start gap-4 flex-wrap lg:flex-nowrap"):
-            with ui.column().classes("w-full sm:w-48 gap-1"):
-                code = ui.input("Rotation code", value=str(draft.get("code") or ""))
-                code.props(f"outlined maxlength={ROTATION_CODE_MAX_LENGTH} counter").classes(
-                    "rbs-rotation-code-input w-full"
-                )
+    with ui.column().classes("w-full gap-5"):
+        with ui.element("div").classes("rbs-rotation-fields w-full"):
+            code = ui.input("Rotation code", value=str(draft.get("code") or ""))
+            code.props(f"outlined maxlength={ROTATION_CODE_MAX_LENGTH}").classes(
+                "rbs-rotation-code-input min-w-0"
+            )
+            code.bind_value(draft, "code", forward=_as_code)
             name = ui.input("Rotation name", value=str(draft.get("name") or ""))
-            name.props("outlined").classes("w-full sm:flex-1")
-            consecutive = (
-                ui.select(
-                    _CONSECUTIVE_OPTIONS,
-                    value=int(draft.get("max_consecutive_weeks") or 4),
-                    label="Max consecutive weeks",
-                )
-                .props("outlined options-dense")
-                .classes("w-full sm:w-52 sm:shrink-0")
-            )
-            total = None
+            name.props("outlined").classes("min-w-0").bind_value(draft, "name", forward=_as_text)
+            consecutive = ui.select(
+                _CONSECUTIVE_OPTIONS,
+                value=int(draft.get("max_consecutive_weeks") or 4),
+                label="Max consecutive weeks",
+            ).props("outlined options-dense")
+            consecutive.bind_value(draft, "max_consecutive_weeks", forward=_as_int)
             if show_max_total_weeks:
-                total = (
-                    ui.number(
-                        "Maximum total weeks",
-                        value=_optional_float(draft.get("max_total_weeks")),
-                        min=1,
-                        max=52,
-                        precision=0,
-                        step=1,
-                        placeholder="No maximum",
-                    )
-                    .props("outlined clearable")
-                    .classes("w-full sm:w-52 sm:shrink-0")
+                total = ui.number(
+                    "Maximum total weeks",
+                    value=_optional_float(draft.get("max_total_weeks")),
+                    min=1,
+                    max=52,
+                    precision=0,
+                    step=1,
+                    placeholder="No maximum",
+                ).props("outlined clearable")
+                total.bind_value(draft, "max_total_weeks", forward=_as_int)
+            if show_color:
+                rotation_color_palette(
+                    draft,
+                    palette or DEFAULT_COLOR_SCHEME.palette,
+                    compact=True,
                 )
-        code.bind_value(draft, "code", forward=_as_code)
-        name.bind_value(draft, "name", forward=_as_text)
-        consecutive.bind_value(draft, "max_consecutive_weeks", forward=_as_int)
-        if total is not None:
-            total.bind_value(draft, "max_total_weeks", forward=_as_int)
 
-        if show_color:
-            rotation_color_palette(
-                draft,
-                palette or DEFAULT_COLOR_SCHEME.palette,
-                compact=True,
-            )
-
-        with ui.column().classes("rbs-rotation-flags w-full gap-2 rounded p-3"):
-            ui.label("Rotation block options").classes("rbs-type-control-label")
-            with ui.row().classes("w-full items-center gap-x-8 gap-y-2"):
-                away = ui.checkbox("AWAY Rotation", value=bool(draft.get("away")))
-                no_clinic = ui.checkbox(
-                    "No clinic hours",
-                    value=bool(draft.get("no_clinic_hours")),
-                )
-                no_weekend_call = ui.checkbox(
-                    "No weekend call",
-                    value=bool(draft.get("no_weekend_call")),
-                )
+        with ui.row().classes("w-full items-center gap-x-6 gap-y-3"):
+            away = ui.checkbox("AWAY Rotation", value=bool(draft.get("away"))).props("dense")
+            no_clinic = ui.checkbox(
+                "No clinic hours",
+                value=bool(draft.get("no_clinic_hours")),
+            ).props("dense")
+            no_weekend_call = ui.checkbox(
+                "No weekend call",
+                value=bool(draft.get("no_weekend_call")),
+            ).props("dense")
             no_clinic.set_enabled(not bool(draft.get("away")))
 
         def set_away(event) -> None:
@@ -557,18 +499,15 @@ def _staffing_and_blocks(
         else:
             expanded_levels.discard(pgy)
 
-    with ui.column().classes("w-full gap-4 pt-2"):
-        with ui.column().classes("rbs-rotation-editor-subsection w-full gap-3 rounded p-4"):
-            with ui.column().classes("gap-0"):
-                ui.label("Total concurrent staffing").classes("rbs-type-control-label")
-                ui.label(
-                    "Minimums apply in every academic week, including weeks when no block "
-                    "would otherwise be placed. Maximums also apply week by week."
-                ).classes("rbs-type-caption rbs-text-muted")
+    with ui.column().classes("w-full gap-5"):
+        with page_shells.editor_section(
+            "Weekly staffing",
+            description="These limits apply every academic week across all training levels.",
+        ):
             with ui.row().classes("w-full gap-3"):
                 minimum = (
                     ui.number(
-                        "Minimum total residents each week",
+                        "Minimum total residents",
                         value=_optional_float(capacity.get("min_concurrent")),
                         min=0,
                         precision=0,
@@ -596,15 +535,12 @@ def _staffing_and_blocks(
 
         def render_rules() -> None:
             rules_container.clear()
-            with rules_container:
-                with ui.column().classes("gap-0"):
-                    ui.label("Rules by training level").classes("rbs-type-control-label")
-                    ui.label(
-                        "A training-level minimum applies in every academic week. Year limits "
-                        "do not replace the overall rotation limits above. If a training year "
-                        "has no maximum, Maximum total residents still applies. Vacation "
-                        "allowance is set per block format."
-                    ).classes("rbs-type-caption rbs-text-muted")
+            if on_elective_change is not None:
+                on_elective_change()
+            with rules_container, page_shells.editor_section(
+                "Rules by training level",
+                description="Each level’s weekly limits apply alongside the overall limits.",
+            ):
                 for pgy in instance.training_level_ids:
                     _pgy_rule_editor(
                         instance,
@@ -639,39 +575,51 @@ def _pgy_rule_editor(
 ) -> None:
     from nicegui import ui
 
-    def notify_elective_change() -> None:
-        if on_elective_change is not None:
-            on_elective_change()
-
     shapes: set[tuple[int, int]] | None = (
         elective_draft.setdefault("shapes", set()) if elective_draft is not None else None
     )
 
     level_name = instance.training_level_name(pgy)
     rule = next((item for item in draft["pgy_rules"] if int(item["pgy"]) == pgy), None)
-    caption = "Not configured"
-    if rule is not None:
-        durations = ", ".join(
-            _weeks_label(int(config["duration_weeks"])) for config in rule["block_configs"]
-        )
-        details = [durations, _pgy_capacity_label(rule)]
-        if rule.get("max_total_weeks") is not None:
-            details.append(f"Max {_weeks_label(int(rule['max_total_weeks']))} total")
-        if draft.get("kind") != RotationKind.ELECTIVE.value:
-            details.insert(
-                0,
+
+    def caption() -> str:
+        if rule is None:
+            return "Not configured"
+        durations = [int(config["duration_weeks"]) for config in rule["block_configs"]]
+        details = []
+        if draft.get("kind") == RotationKind.ELECTIVE.value:
+            details.append(", ".join(_weeks_label(weeks) for weeks in durations))
+        else:
+            details.append(
                 _draft_requirement_label(rule, pgy, requirement_counts)
                 if requirement_counts is not None
-                else _rotation_requirement_label(instance, rotation_id, pgy),
+                else _rotation_requirement_label(instance, rotation_id, pgy)
             )
-        caption = " · ".join(details)
+            elective = [
+                _weeks_label(weeks) for weeks in durations if shapes and (pgy, weeks) in shapes
+            ]
+            if elective:
+                details.append("Elective " + ", ".join(elective))
+        if rule.get("min_concurrent") is not None or rule.get("max_concurrent") is not None:
+            details.append(_pgy_capacity_label(rule))
+        if rule.get("max_total_weeks") is not None:
+            details.append(f"Max {_weeks_label(int(rule['max_total_weeks']))} total")
+        return " · ".join(details)
+
+    def update_caption() -> None:
+        section.props["caption"] = caption()
+
+    def notify_elective_change() -> None:
+        update_caption()
+        if on_elective_change is not None:
+            on_elective_change()
+
     with ui.expansion(
         level_name,
-        caption=caption,
-        icon="school",
+        caption=caption(),
         value=expanded,
         on_value_change=on_expansion_change,
-    ).classes("rbs-pgy-rule w-full"):
+    ).classes("rbs-pgy-rule w-full") as section:
         enabled = ui.checkbox(
             f"Available to {level_name}",
             value=rule is not None,
@@ -683,7 +631,10 @@ def _pgy_rule_editor(
             if not event.value and shapes is not None:
                 for key in {key for key in shapes if key[0] == pgy}:
                     shapes.discard(key)
-                notify_elective_change()
+            if event.value and requirement_counts is not None:
+                # Set the default before toggle_pgy_rule redraws this level.
+                key = (pgy, _DEFAULT_BLOCK_DURATION_WEEKS)
+                requirement_counts[key] = max(1, requirement_counts.get(key, 1))
             toggle_pgy_rule(
                 draft,
                 pgy,
@@ -691,110 +642,10 @@ def _pgy_rule_editor(
                 refresh,
                 event,
             )
-            if event.value and requirement_counts is not None:
-                # Added years start with a mandatory shape, matching new
-                # block configurations.
-                requirement_counts.setdefault((pgy, _DEFAULT_BLOCK_DURATION_WEEKS), 1)
 
         enabled.on_value_change(toggle_rule)
         if rule is None:
             return
-
-        with ui.row().classes("w-full gap-3 pt-2"):
-            minimum = (
-                ui.number(
-                    f"Minimum {level_name} residents each week",
-                    value=_optional_float(rule.get("min_concurrent")),
-                    min=0,
-                    precision=0,
-                    step=1,
-                    placeholder="No minimum",
-                )
-                .props("outlined clearable")
-                .classes("w-full sm:flex-1")
-            )
-            maximum = (
-                ui.number(
-                    f"Maximum {level_name} residents",
-                    value=_optional_float(rule.get("max_concurrent")),
-                    min=0,
-                    precision=0,
-                    step=1,
-                    placeholder="No maximum",
-                )
-                .props("outlined clearable")
-                .classes("w-full sm:flex-1")
-            )
-            # The cap covers combined mandatory and elective takes for the year,
-            # so it bounds total exposure no matter how takes are split across
-            # block shapes. It must stay at or above the mandatory weeks below.
-            total_weeks = (
-                ui.number(
-                    "Maximum total weeks",
-                    value=_optional_float(rule.get("max_total_weeks")),
-                    min=1,
-                    max=52,
-                    precision=0,
-                    step=1,
-                    placeholder="No maximum",
-                )
-                .props("outlined clearable")
-                .classes("w-full sm:flex-1")
-            )
-        minimum.bind_value(rule, "min_concurrent", forward=_as_int)
-        maximum.bind_value(rule, "max_concurrent", forward=_as_int)
-        total_weeks.bind_value(rule, "max_total_weeks", forward=_as_int)
-
-        with ui.column().classes("rbs-rotation-editor-subsection w-full gap-3 rounded p-4"):
-            with ui.column().classes("gap-0"):
-                ui.label("Placement").classes("rbs-type-control-label")
-                ui.label(
-                    "Each selected prerequisite needs at least one completed block before "
-                    "this rotation starts. Week numbers restart at 1 each academic year."
-                ).classes("rbs-type-caption rbs-text-muted")
-            with ui.row().classes("w-full items-start gap-3"):
-                prerequisites = (
-                    ui.select(
-                        prerequisite_options(instance, rotation_id, pgy),
-                        value=list(rule.get("prerequisite_rotation_ids") or []),
-                        label="Prerequisite rotations",
-                        multiple=True,
-                    )
-                    .props("outlined options-dense use-chips clearable")
-                    .classes("w-full sm:flex-1")
-                )
-                earliest_start = _academic_block_start_for_week(
-                    _as_int(rule.get("earliest_start_week")),
-                    instance.calendar.weeks,
-                )
-                rule["earliest_start_week"] = earliest_start
-                earliest = (
-                    ui.select(
-                        _academic_block_start_options(
-                            instance.calendar.first_week_start,
-                            instance.calendar.weeks,
-                        ),
-                        value=earliest_start,
-                        label="Earliest start block",
-                    )
-                    .props("outlined options-dense clearable")
-                    .classes("w-full sm:w-80")
-                )
-            prerequisites.bind_value(rule, "prerequisite_rotation_ids", forward=_as_string_list)
-            earliest.bind_value(rule, "earliest_start_week", forward=_as_int)
-
-        grouping_kind = RotationKind(str(draft.get("kind")))
-        if group_members_by_pgy is not None and grouping_kind in {
-            RotationKind.STANDARD,
-            RotationKind.ELECTIVE,
-        }:
-            _rotation_group_editor(
-                instance,
-                rotation_id,
-                pgy,
-                group_members_by_pgy,
-                target_kind=grouping_kind,
-            )
 
         with ui.row().classes("w-full items-center justify-between gap-3 pt-2"):
             ui.label("Block configurations").classes("rbs-type-control-label")
@@ -808,7 +659,7 @@ def _pgy_rule_editor(
                     pgy=pgy,
                     requirement_counts=requirement_counts,
                 ),
-            ).props("flat dense")
+            ).props("flat dense no-caps")
             add_button.set_enabled(len(rule["block_configs"]) < len(_DURATION_OPTIONS))
 
         for index, config in enumerate(rule["block_configs"]):
@@ -822,6 +673,114 @@ def _pgy_rule_editor(
                 elective_draft=elective_draft,
                 on_elective_change=notify_elective_change,
             )
+
+        has_limits = any(
+            rule.get(field) is not None
+            for field in (
+                "min_concurrent", "max_concurrent", "max_total_weeks", "earliest_start_week",
+            )
+        )
+        has_placement = bool(
+            rule.get("prerequisite_rotation_ids") or (group_members_by_pgy or {}).get(pgy)
+        )
+        with ui.expansion(
+            "Staffing and placement",
+            value=has_limits or has_placement,
+        ).classes("rbs-level-options w-full"):
+            with ui.row().classes("rbs-level-limits w-full gap-3"):
+                minimum = (
+                    ui.number(
+                        f"Minimum {level_name} residents each week",
+                        value=_optional_float(rule.get("min_concurrent")),
+                        min=0,
+                        precision=0,
+                        step=1,
+                        placeholder="No minimum",
+                    )
+                    .props("outlined clearable")
+                    .classes("w-full sm:flex-1")
+                )
+                maximum = (
+                    ui.number(
+                        f"Maximum {level_name} residents",
+                        value=_optional_float(rule.get("max_concurrent")),
+                        min=0,
+                        precision=0,
+                        step=1,
+                        placeholder="No maximum",
+                    )
+                    .props("outlined clearable")
+                    .classes("w-full sm:flex-1")
+                )
+                # The cap covers combined mandatory and elective takes for the year,
+                # so it bounds total exposure no matter how takes are split across
+                # block shapes. It must stay at or above the mandatory weeks above.
+                total_weeks = (
+                    ui.number(
+                        "Maximum total weeks",
+                        value=_optional_float(rule.get("max_total_weeks")),
+                        min=1,
+                        max=52,
+                        precision=0,
+                        step=1,
+                        placeholder="No maximum",
+                    )
+                    .props("outlined clearable")
+                    .classes("w-full sm:flex-1")
+                )
+            minimum.bind_value(rule, "min_concurrent", forward=_as_int)
+            maximum.bind_value(rule, "max_concurrent", forward=_as_int)
+            total_weeks.bind_value(rule, "max_total_weeks", forward=_as_int)
+            for field in (minimum, maximum, total_weeks):
+                field.on_value_change(update_caption)
+
+            with page_shells.editor_section(
+                "Placement",
+                description="Residents must complete a block of each prerequisite first.",
+            ):
+                with ui.row().classes("w-full items-start gap-3"):
+                    prerequisites = (
+                        ui.select(
+                            prerequisite_options(instance, rotation_id, pgy),
+                            value=list(rule.get("prerequisite_rotation_ids") or []),
+                            label="Prerequisite rotations",
+                            multiple=True,
+                        )
+                        .props("outlined options-dense use-chips clearable")
+                        .classes("w-full sm:flex-1")
+                    )
+                    earliest_start = _academic_block_start_for_week(
+                        _as_int(rule.get("earliest_start_week")),
+                        instance.calendar.weeks,
+                    )
+                    rule["earliest_start_week"] = earliest_start
+                    earliest = (
+                        ui.select(
+                            _academic_block_start_options(
+                                instance.calendar.first_week_start,
+                                instance.calendar.weeks,
+                            ),
+                            value=earliest_start,
+                            label="Earliest start block",
+                        )
+                        .props("outlined options-dense clearable")
+                        .classes("w-full sm:flex-1")
+                    )
+                prerequisites.bind_value(rule, "prerequisite_rotation_ids", forward=_as_string_list)
+                earliest.bind_value(rule, "earliest_start_week", forward=_as_int)
+
+            grouping_kind = RotationKind(str(draft.get("kind")))
+            if group_members_by_pgy is not None and grouping_kind in {
+                RotationKind.STANDARD,
+                RotationKind.ELECTIVE,
+            }:
+                _rotation_group_editor(
+                    instance,
+                    rotation_id,
+                    pgy,
+                    group_members_by_pgy,
+                    target_kind=grouping_kind,
+                )
 
 
 def _rotation_group_editor(
@@ -841,14 +800,13 @@ def _rotation_group_editor(
         target_kind=target_kind,
     )
     selected = [member for member in members_by_pgy.get(pgy, []) if member != rotation_id]
-    with ui.column().classes("rbs-rotation-editor-subsection w-full gap-3 rounded p-4"):
-        with ui.column().classes("gap-0"):
-            ui.label("Block grouping").classes("rbs-type-control-label")
-            ui.label(
-                "Grouped blocks must be consecutive, with no gap. Clinic and "
-                "FMED/Inpatient are one-way: every block of this service stays with "
-                "one selected companion block, but their additional blocks remain free."
-            ).classes("rbs-type-caption rbs-text-muted")
+    with page_shells.editor_section(
+        "Block grouping",
+        description=(
+            "Grouped blocks must be consecutive. Each block here needs only one matching "
+            "Clinic or FMED/Inpatient block. Their other blocks can move freely."
+        ),
+    ):
         members = (
             ui.select(
                 options,
@@ -963,7 +921,7 @@ def _block_config_editor(
         weeks: label for weeks, label in _DURATION_OPTIONS.items() if weeks not in sibling_durations
     }
     with ui.card().props("flat bordered").classes("rbs-block-config w-full p-2 gap-2"):
-        with ui.row().classes("rbs-block-config-row w-full items-center gap-2 flex-nowrap"):
+        with ui.row().classes("rbs-block-config-row w-full items-center gap-2 flex-wrap"):
             count = None
             mode_toggle = None
             if requirement_counts is not None and shapes is not None and key is not None:
@@ -979,10 +937,10 @@ def _block_config_editor(
                 mode_toggle = ui.toggle(
                     ["Mandatory", "Elective", "Both"],
                     value=mode,
-                ).classes("rbs-block-mode-toggle shrink-0")
+                ).props("unelevated no-caps").classes("rbs-block-mode-toggle")
                 mode_toggle.tooltip(
-                    "Mandatory: required blocks only. Elective: fills Elective "
-                    "time only. Both: required and available as an elective."
+                    "Blocks per resident counts mandatory blocks. Choose Both to also "
+                    "offer this length as an elective."
                 )
                 count = (
                     ui.number(
@@ -1003,7 +961,7 @@ def _block_config_editor(
                     label="Block length",
                 )
                 .props("outlined dense options-dense")
-                .classes("w-28 shrink-0")
+                .classes("w-32 shrink-0")
             )
             allowed = (
                 ui.checkbox(
@@ -1044,8 +1002,10 @@ def _block_config_editor(
                     if requirement_counts is not None and pgy is not None
                     else partial(_remove_block_config, rule, index, refresh)
                 ),
-            ).props("flat round dense color=negative aria-label='Remove block configuration'")
-            remove.set_enabled(len(rule["block_configs"]) > 1)
+            ).props(DESTRUCTIVE_ICON_BUTTON_PROPS)
+            remove.props["aria-label"] = "Remove block configuration"
+            remove.tooltip("Remove block configuration")
+            remove.set_visibility(len(rule["block_configs"]) > 1)
         if (
             count is not None
             and mode_toggle is not None
@@ -1111,6 +1071,8 @@ def _block_config_editor(
             )
         else:
             duration.bind_value(config, "duration_weeks", forward=_as_int)
+            if on_elective_change is not None:
+                duration.on_value_change(on_elective_change)
         allowed.on_value_change(partial(set_block_vacation_allowed, vacation, refresh))
         if maximum is not None:
             maximum.bind_value(vacation, "max_weeks_per_block", forward=_as_int)
@@ -1148,24 +1110,18 @@ def _clinic_rule_editor(
         if not isinstance(rule, dict):
             return
         with details:
-            with ui.row().classes(
-                "w-full min-w-0 max-w-full flex-nowrap items-center gap-x-5 overflow-x-auto pb-1"
-            ):
+            with ui.row().classes("rbs-rotation-clinic-fields w-full items-center gap-4"):
                 half_days = (
                     ui.number(
-                        "Half days per week",
+                        "Half-days per week",
                         value=float(rule.get("half_days_per_week", 1)),
                         min=0,
                         precision=0,
                         step=1,
                     )
                     .props("outlined dense")
-                    .classes("w-40 shrink-0")
+                    .classes("w-full")
                 )
-                unique = ui.checkbox(
-                    "Concurrent residents need different slots",
-                    value=_as_int(rule.get("max_concurrent")) == 1,
-                ).classes("shrink-0")
                 admin = (
                     ui.number(
                         "Admin half-days per week",
@@ -1176,12 +1132,16 @@ def _clinic_rule_editor(
                         step=1,
                     )
                     .props("outlined dense")
-                    .classes("rbs-admin-half-days-field w-64 shrink-0")
+                    .classes("rbs-admin-half-days-field w-full")
                 )
+                unique = ui.checkbox(
+                    "Concurrent residents need different slots",
+                    value=_as_int(rule.get("max_concurrent")) == 1,
+                ).props("dense")
                 no_academic = ui.checkbox(
                     "No academic day attendance",
                     value=bool(rule.get("no_academic_day_attendance")),
-                ).classes("shrink-0")
+                ).props("dense")
             half_days.bind_value(rule, "half_days_per_week", forward=_as_int)
             unique.on_value_change(partial(_set_unique_clinic_slots, rule))
             admin.bind_value(rule, "admin_half_days_per_week", forward=_as_int)
@@ -1212,8 +1172,7 @@ def _clinic_rule_editor(
             ).classes("rbs-clinic-slots-expansion w-full min-w-0 max-w-full"):
                 with ui.column().classes("w-full min-w-0 max-w-full gap-2 pt-2"):
                     ui.label(
-                        "Preferred half-days are a soft solver goal; every enabled half-day "
-                        "remains an allowed fallback."
+                        "Preferences are optional. Any enabled half-day can be used."
                     ).classes("rbs-type-caption rbs-text-muted")
                     with ui.row().classes("w-full items-center justify-end gap-2 flex-wrap"):
                         ui.button(
@@ -1428,38 +1387,23 @@ def _elective_repeatable_header(
     elective_draft: Draft,
     *,
     title: str = "Elective availability",
-    description: str | None = None,
     requires_shapes: bool = True,
 ) -> Callable[[], None]:
-    """Render the shared repeat-takes checkbox; return its refresher.
-
-    Per-shape toggles own elective eligibility, so this header only owns the
-    service-wide repeat flag. The refresher disables it when no shape is
-    marked Elective or Both.
-    """
+    """Offer repeat takes only when at least one block can be taken as an elective."""
     from nicegui import ui
 
-    with ui.column().classes(
-        "rbs-rotation-flags rbs-mandatory-elective-availability w-full gap-3 rounded p-3"
-    ):
+    with ui.row().classes("w-full items-center gap-x-5 gap-y-2") as options:
         ui.label(title).classes("rbs-type-control-label")
-        ui.label(
-            description
-            or (
-                "Repeat takes apply to every block shape marked Elective "
-                "or Both below. Elective block sizes follow those shapes."
-            )
-        ).classes("rbs-type-caption rbs-text-muted")
         repeatable = ui.checkbox(
             "Can be taken more than once as an elective",
             value=bool(elective_draft.get("repeatable")),
-        )
+        ).props("dense")
         repeatable.bind_value(elective_draft, "repeatable")
 
     def refresh() -> None:
-        repeatable.set_enabled(
-            not requires_shapes or bool(elective_draft.get("shapes", set()))
-        )
+        available = not requires_shapes or bool(elective_draft.get("shapes"))
+        options.set_visibility(available)
+        repeatable.set_enabled(available)
 
     refresh()
     return refresh

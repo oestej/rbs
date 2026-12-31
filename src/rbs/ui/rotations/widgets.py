@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from functools import partial
 
 from rbs.models.clinic import ALL_CLINIC_SITES
 from rbs.models.color_scheme import contrasting_text_color, normalize_hex_color
 from rbs.models.enums import RotationKind, Session, Weekday
 from rbs.models.instance import SchedulerInput
-from rbs.models.rotation import rotation_display_sort_key
+from rbs.models.rotation import Rotation, rotation_display_sort_key
+from rbs.ui import master_detail
+from rbs.ui.buttons import ICON_BUTTON_PROPS, TERTIARY_BUTTON_PROPS, button_props
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _CLINIC_WEEK,
@@ -25,6 +28,33 @@ def rotation_code_style(color: str) -> str:
     return (
         f"--rbs-rotation-code-color:{color};"
         f"--rbs-rotation-code-foreground:{contrasting_text_color(color)}"
+    )
+
+
+def rotation_directory_item(
+    rotation: Rotation,
+    summary: str,
+    *,
+    selected: bool,
+    on_click: Callable[[], None],
+) -> None:
+    from nicegui import ui
+
+    def render_avatar() -> None:
+        with (
+            ui.avatar(color=None)
+            .props("square")
+            .classes("rbs-rotation-code-avatar")
+            .style(rotation_code_style(rotation.color))
+        ):
+            ui.label(rotation.code).classes("rbs-rotation-code-text")
+
+    master_detail.directory_item(
+        rotation.name,
+        summary,
+        selected=selected,
+        on_click=on_click,
+        render_avatar=render_avatar,
     )
 
 
@@ -90,7 +120,7 @@ def rotation_color_palette(
         with container:
             if compact:
                 with ui.row().classes(
-                    "rbs-rotation-color-compact w-full items-center gap-3 rounded p-3"
+                    "rbs-rotation-color-compact w-full items-center gap-3 px-3 py-2"
                 ):
                     ui.element("span").classes("rbs-rotation-color-swatch-large").style(
                         f"--rbs-rotation-choice-color:{selected}"
@@ -98,7 +128,10 @@ def rotation_color_palette(
                     with ui.column().classes("min-w-0 flex-1 gap-0"):
                         ui.label(label).classes("rbs-type-control-label")
                         ui.label(selected).classes("rbs-type-caption rbs-text-muted")
-                    with ui.button("Change", icon="palette").props("outline dense no-caps"):
+                    with ui.button("Change").props(
+                        button_props(TERTIARY_BUTTON_PROPS, "dense")
+                    ) as change:
+                        change.props["aria-label"] = f"Change {label.lower()}"
                         with ui.menu() as menu:
                             menu.classes("rbs-rotation-color-menu p-3")
                             color_choices()
@@ -147,6 +180,25 @@ def rotation_color_palette(
     render()
 
 
+def clinic_week_grid():
+    """Lay out seven days in columns or rows according to the space in the editor."""
+    from nicegui import ui
+
+    return ui.element("div").classes("rbs-clinic-week-grid w-full min-w-0 max-w-full")
+
+
+@contextmanager
+def clinic_week_day(weekday: Weekday) -> Iterator[None]:
+    """Keep each day's two sessions together when the editor narrows."""
+    from nicegui import ui
+
+    with ui.element("div").classes("rbs-clinic-editor-day min-w-0") as group:
+        group.props["role"] = "group"
+        group.props["aria-label"] = _WEEKDAY_OPTIONS[weekday.value]
+        ui.label(_WEEKDAY_OPTIONS[weekday.value]).classes("rbs-type-control-label")
+        yield
+
+
 def clinic_week_editor(
     rule: Draft,
     *,
@@ -156,17 +208,14 @@ def clinic_week_editor(
 ) -> None:
     from nicegui import ui
 
-    container = ui.element("div").classes("rbs-clinic-week-grid w-full min-w-0 max-w-full")
+    container = clinic_week_grid()
 
     def render() -> None:
         container.clear()
         slots = clinic_slots_by_time(rule)
         with container:
             for weekday in _CLINIC_WEEK:
-                with ui.card().props("flat bordered").classes("rbs-clinic-day min-w-0 gap-2 p-3"):
-                    ui.label(_WEEKDAY_OPTIONS[weekday.value]).classes(
-                        "w-full text-center rbs-type-control-label"
-                    )
+                with clinic_week_day(weekday):
                     for session in Session:
                         key = (weekday.value, session.value)
                         slot = slots.get(key)
@@ -181,7 +230,7 @@ def clinic_week_editor(
                             classes += " rbs-academic-half-day"
                         with ui.column().classes(classes):
                             with ui.row().classes(
-                                "w-full items-center justify-between gap-1 flex-nowrap"
+                                "w-full items-center justify-between gap-1 flex-wrap"
                             ):
                                 enabled = ui.checkbox(
                                     _SESSION_OPTIONS[session.value],
@@ -189,7 +238,7 @@ def clinic_week_editor(
                                 ).props("dense")
                                 enabled.set_enabled(not is_academic)
                                 if slot is not None and not is_academic:
-                                    ui.button(
+                                    edit = ui.button(
                                         icon="edit",
                                         on_click=partial(
                                             _open_clinic_slot_dialog,
@@ -200,11 +249,13 @@ def clinic_week_editor(
                                             site_options,
                                             default_site_ids,
                                         ),
-                                    ).props(
-                                        "flat round dense size=sm "
-                                        f"aria-label='Edit {_WEEKDAY_OPTIONS[weekday.value]} "
-                                        f"{_SESSION_OPTIONS[session.value]} clinic slot'"
+                                    ).props(button_props(ICON_BUTTON_PROPS, "size=sm"))
+                                    edit_label = (
+                                        f"Edit {_WEEKDAY_OPTIONS[weekday.value]} "
+                                        f"{_SESSION_OPTIONS[session.value]} clinic slot"
                                     )
+                                    edit.props["aria-label"] = edit_label
+                                    edit.tooltip(edit_label)
                             if is_academic:
                                 ui.label("Academic Day").classes(
                                     "rbs-academic-day-label w-full text-center rbs-type-caption "

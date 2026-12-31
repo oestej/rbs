@@ -221,8 +221,8 @@ def save_js_handler(
         f"const url = (el && el.dataset && el.dataset.rbsSaveUrl) || {json.dumps(url)}; "
         "const filename = (el && el.dataset && el.dataset.rbsSaveFilename) || "
         f"{json.dumps(filename)}; "
-        "const rawRev = el && el.dataset && el.dataset.rbsSaveRevision; "
-        f"const rev = rawRev !== undefined ? Number(rawRev) : {rev_default}; "
+        "const rawRev = el?.dataset?.rbsSaveRevision; "
+        f"const rev = rawRev == null ? {rev_default} : Number(rawRev); "
         "const outcome = await window.rbsSaveWorkspace("
         f"url, filename, {json.dumps(key)}, {force}); "
         "emit(rev === null || Number.isNaN(rev) ? outcome : { outcome, revision: rev }); }"
@@ -234,7 +234,7 @@ def describe_outcome(outcome: str) -> tuple[str, str]:
     if outcome.startswith("saved:"):
         return f"Saved to {outcome.split(':', 1)[1]}", "positive"
     if outcome.startswith("downloaded:"):
-        return f"Downloaded {outcome.split(':', 1)[1]}", "positive"
+        return f"Download requested for {outcome.split(':', 1)[1]}", "info"
     if outcome == "cancelled":
         return "Save cancelled - nothing was written", "info"
     if outcome == "auth-expired":
@@ -252,4 +252,4 @@ def describe_outcome(outcome: str) -> tuple[str, str]:
 
 def saved_successfully(outcome: str) -> bool:
     """Only a completed write counts as the user holding a current file."""
-    return outcome.startswith(("saved:", "downloaded:"))
+    return outcome.startswith("saved:")

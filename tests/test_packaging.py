@@ -40,6 +40,18 @@ UI_TRANSFORMATION_MODULES = {
 }
 
 
+def test_nicegui_runs_without_orjson() -> None:
+    from importlib.util import find_spec
+
+    from nicegui import json as ui_json
+
+    lock = tomllib.loads((SRC.parent / "uv.lock").read_text(encoding="utf-8"))
+    assert "orjson" not in {package["name"] for package in lock["package"]}
+    assert find_spec("orjson") is None
+    payload = {"resident": "Renée", "weeks": [1, 52]}
+    assert ui_json.loads(ui_json.dumps(payload)) == payload
+
+
 def test_project_version_is_single_sourced_for_build_and_runtime() -> None:
     root = Path(__file__).resolve().parents[1]
     with (root / "pyproject.toml").open("rb") as stream:

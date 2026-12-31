@@ -7,12 +7,13 @@ import json
 import os
 import stat
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from rbs.desktop.atomic_files import atomic_write_text
+from rbs.desktop.atomic_files import atomic_write_text, exclusive_file_lock
 from rbs.models.color_scheme import ColorScheme, normalize_hex_color
 from rbs.models.common import StrictModel
 from rbs.models.instance import SchedulerInput, SolverConfig
@@ -145,6 +146,17 @@ def default_settings_path(*, home: Path | None = None) -> Path:
     return home / "Library" / "Application Support" / "RBS Desktop" / "settings.json"
 
 
+def _merge_edits(current: dict, before: dict, after: dict) -> None:
+    """Apply only fields this window edited, including individual color mappings."""
+    for key, value in after.items():
+        if key in before and before[key] == value:
+            continue
+        if isinstance(value, dict) and isinstance(current.get(key), dict):
+            _merge_edits(current[key], before.get(key, {}), value)
+        else:
+            current[key] = value
+
+
 class DesktopSettingsFile:
     """Validated, atomic access to one desktop ``settings.json`` file."""
 
@@ -161,22 +173,59 @@ class DesktopSettingsFile:
         self._lock = threading.RLock()
         self.settings = self._with_automatic_workers(DesktopSettings())
         self.error: str | None = None
-        self._load_or_create()
+        try:
+            with self._file_lock():
+                self._load_or_create()
+        except OSError as exc:
+            self.error = str(exc)
+        self._displayed = self.settings
+
+    @contextmanager
+    def _file_lock(self):
+        if self.path is None:
+            yield
+            return
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with exclusive_file_lock(self.path.with_name(f".{self.path.name}.rbs-lock")):
+            yield
 
     def apply(self, instance: SchedulerInput) -> SchedulerInput:
         with self._lock:
-            return self.settings.applied_to(instance)
+            try:
+                with self._file_lock():
+                    self._load_or_create()
+            except OSError as exc:
+                self.error = str(exc)
+            applied = self.settings.applied_to(instance)
+            self._displayed = DesktopSettings.captured_from(applied, previous=self.settings)
+            return applied
 
     def capture(self, instance: SchedulerInput) -> bool:
         """Persist the preferences visible in ``instance`` without blocking edits."""
         with self._lock:
-            self.settings = self._with_automatic_workers(
-                DesktopSettings.captured_from(
-                    instance,
-                    previous=self.settings,
-                )
+            displayed = self._with_automatic_workers(
+                DesktopSettings.captured_from(instance, previous=self._displayed)
             )
-            return self._save()
+            if displayed == self._displayed:
+                return self.error is None
+            try:
+                with self._file_lock():
+                    self._load_or_create()
+                    if self.error:
+                        return False
+                    merged = self.settings.model_dump(mode="json")
+                    _merge_edits(
+                        merged, self._displayed.model_dump(mode="json"),
+                        displayed.model_dump(mode="json"),
+                    )
+                    self.settings = DesktopSettings.model_validate(merged)
+                    if not self._save():
+                        return False
+                    self._displayed = displayed
+                    return True
+            except (OSError, ValueError) as exc:
+                self.error = str(exc)
+                return False
 
     def read_export(self, source: str | Path) -> DesktopSettings:
         """Validate a user-selected settings export without changing application state."""
@@ -211,11 +260,13 @@ class DesktopSettingsFile:
         with self._lock:
             if self.path is not None:
                 try:
-                    _atomic_write_text(self.path, payload)
+                    with self._file_lock():
+                        _atomic_write_text(self.path, payload)
                 except OSError as exc:
                     self.error = str(exc)
                     raise
             self.settings = settings
+            self._displayed = settings
             self.error = None
 
     def export_to(self, destination: str | Path) -> Path:

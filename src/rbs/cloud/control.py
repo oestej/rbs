@@ -265,7 +265,9 @@ class ControlPlane:
             ).fetchall()
         return [_to_dataset(row) for row in rows]
 
-    def forget(self, dataset_id: str, *, now: datetime | None = None) -> DatasetRecord | None:
+    def forget(
+        self, dataset_id: str, *, now: datetime | None = None, only_if_expired: bool = False,
+    ) -> DatasetRecord | None:
         """Drop a dataset's record and leave a tombstone in its place.
 
         The file itself belongs to the data plane and is removed by the session
@@ -273,10 +275,15 @@ class ControlPlane:
         """
         moment = now or _now()
         with self.connect() as conn:
+            # The sweep's candidate list can be stale. Recheck the live row
+            # under the same write transaction that creates the tombstone.
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
             if row is None:
                 return None
             record = _to_dataset(row)
+            if only_if_expired and record.expires_at(self._config.retention) >= moment:
+                return None
             conn.execute(
                 """
                 INSERT INTO tombstones (subject, evicted_at, workspace_count, expires_at)

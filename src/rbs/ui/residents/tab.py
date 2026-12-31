@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import date
 from functools import partial
 
@@ -12,12 +13,9 @@ from rbs.models.instance import SchedulerInput
 from rbs.models.resident import Resident, resident_display_sort_key
 from rbs.models.schedule import Schedule
 from rbs.ui import master_detail, page_shells
-from rbs.ui.buttons import (
-    ICON_BUTTON_PROPS,
-    PRIMARY_BUTTON_PROPS,
-    SECONDARY_BUTTON_PROPS,
-    button_props,
-)
+from rbs.ui.buttons import SECONDARY_BUTTON_PROPS
+from rbs.ui.editor_common import _validation_message
+from rbs.ui.editor_guard import EditorGuard, confirm_guarded_navigation
 from rbs.ui.residents.ops import (
     add_resident,
     day_off_date,
@@ -62,6 +60,7 @@ def render_residents_tab(
     on_schedule_section_change=None,
     on_pdf_open: OpenPdfExport | None = None,
     detail_panel=None,
+    guard: EditorGuard | None = None,
     on_directory_ready: Callable[[Callable[[str | None], bool]], None] | None = None,
 ):
     """Render the resident directory and the open resident beside it.
@@ -71,12 +70,19 @@ def render_residents_tab(
     cannot change the directory, which only lists names, training levels, and
     time-away counts.
     """
+    if guard is None:
+        guard = EditorGuard()
+
+    def guarded_select(resident_id: str | None) -> None:
+        confirm_guarded_navigation(guard, partial(on_select, resident_id))
+
     creating = selected_resident_id == NEW_RESIDENT_ID
     selected = next(
         (resident for resident in instance.residents if resident.id == selected_resident_id),
         None,
     )
     detail = {
+        "guard": guard,
         "schedule": schedule,
         "resident": selected,
         "creating": creating,
@@ -107,11 +113,11 @@ def render_residents_tab(
         "Residents",
         subtitle="Manage resident details, time off, preferences, and schedules.",
     ):
-        with master_detail.split(detail_selected=selected_resident_id is not None) as split:
+        with master_detail.split(detail_selected=selected is not None or creating) as split:
             select_directory = _resident_directory(
                 instance,
                 selected_resident_id=selected_resident_id,
-                on_select=on_select,
+                on_select=guarded_select,
             )
 
             def update_selection(resident_id: str | None) -> bool:
@@ -138,33 +144,16 @@ def _resident_directory(
     selected_resident_id: str | None,
     on_select: SelectResident,
 ) -> Callable[[str | None], None]:
-    from nicegui import ui
-
-    elements = master_detail.directory(
-        "Resident directory",
-        search_label="Search residents",
-        search_placeholder="Name or training year",
-        action_label="New resident",
-        action_icon="person_add",
-        on_action=partial(on_select, NEW_RESIDENT_ID),
-    )
-    search = elements.search
-    directory = elements.body
     items = {}
 
     def select(resident_id: str | None) -> None:
         nonlocal selected_resident_id
         selected_resident_id = resident_id
         for item_id, item in items.items():
-            item.classes(
-                remove="rbs-master-selected",
-                add=master_detail.selected_class(item_id == resident_id),
-            )
+            master_detail.mark_selected(item, item_id == resident_id)
 
-    def render_directory() -> None:
-        directory.clear()
+    def render_results(query: str) -> None:
         items.clear()
-        query = str(search.value or "").strip().casefold()
         filtered = [
             resident
             for resident in instance.residents
@@ -179,32 +168,37 @@ def _resident_directory(
             or query in f"pgy {resident.pgy}"
             or query in f"year {resident.pgy}"
         ]
-        with directory:
-            if not filtered:
-                master_detail.empty_directory(
-                    icon="person_search",
-                    title="No matching residents",
-                    description="Try a different name or year.",
-                )
-                return
-            grouped: dict[int, list[Resident]] = {}
-            for resident in filtered:
-                grouped.setdefault(resident.pgy, []).append(resident)
-            for pgy in sorted(grouped, key=instance.training_level_sort_key):
-                master_detail.directory_heading(
-                    instance.training_level_label(pgy, compact=True),
-                    len(grouped[pgy]),
-                )
-                with ui.list().props("separator").classes("w-full"):
-                    for resident in sorted(grouped[pgy], key=resident_display_sort_key):
-                        items[resident.id] = _resident_list_item(
-                            resident,
-                            selected_resident_id,
-                            on_select,
-                        )
+        if not filtered:
+            master_detail.no_matches("residents", "Try a different name or training level.")
+            return
+        grouped: dict[int, list[Resident]] = {}
+        for resident in filtered:
+            grouped.setdefault(resident.pgy, []).append(resident)
+        for pgy in sorted(grouped, key=instance.training_level_sort_key):
+            with master_detail.directory_group(
+                instance.training_level_label(pgy, compact=True),
+                len(grouped[pgy]),
+            ):
+                for resident in sorted(grouped[pgy], key=resident_display_sort_key):
+                    items[resident.id] = _resident_list_item(
+                        resident,
+                        selected_resident_id,
+                        on_select,
+                    )
 
-    search.on_value_change(lambda: render_directory())
-    render_directory()
+    master_detail.directory(
+        "Resident directory",
+        search_label="Search residents",
+        search_placeholder="Name or training level",
+        action_label="New resident",
+        action_icon="person_add",
+        on_action=partial(on_select, NEW_RESIDENT_ID),
+        render_results=render_results,
+        empty_message=None if instance.residents else (
+            "No residents yet",
+            "Add a resident to set their training level and time off.",
+        ),
+    )
     return select
 
 
@@ -216,11 +210,11 @@ def _resident_list_item(
     vacation_label = _vacation_week_count_label(len(resident.vacation_weeks))
     day_label = _individual_day_count_label(len(resident.days_off))
     return master_detail.person_directory_item(
+        "resident",
         resident.name,
         f"{vacation_label} · {day_label}",
         selected=resident.id == selected_resident_id,
         on_click=partial(on_select, resident.id),
-        render_avatar=partial(_resident_avatar, resident.name),
     )
 
 
@@ -246,6 +240,7 @@ def _resident_detail_panel(
     on_schedule_section_change=None,
     on_pdf_open: OpenPdfExport | None = None,
     panel=None,
+    guard: EditorGuard | None = None,
 ):
     editing = creating
     if panel is None:
@@ -253,6 +248,8 @@ def _resident_detail_panel(
 
     def render_panel() -> None:
         nonlocal editing
+        if guard is not None:
+            guard.clear()
         panel.clear()
         with panel:
             if creating:
@@ -261,6 +258,7 @@ def _resident_detail_panel(
                     resident=None,
                     on_cancel=partial(on_select, None),
                     on_save=on_save,
+                    guard=guard,
                 )
             elif resident is not None and editing:
 
@@ -274,6 +272,7 @@ def _resident_detail_panel(
                     resident=resident,
                     on_cancel=stop_editing,
                     on_save=on_save,
+                    guard=guard,
                 )
             elif resident is not None:
 
@@ -331,30 +330,15 @@ def _resident_view(
     from nicegui import ui
 
     with ui.column().classes("w-full gap-4"):
-        with master_detail.detail_card():
-            with ui.row().classes("rbs-resident-summary w-full items-center gap-4 p-4"):
-                _resident_avatar(resident.name)
-                with ui.column().classes("gap-0"):
-                    ui.label(resident.name).classes("rbs-type-dialog-title")
-                    ui.label(
-                        f"{instance.training_level_label(resident.pgy)} · "
-                        f"{_vacation_week_count_label(len(resident.vacation_weeks))} · "
-                        f"{_individual_day_count_label(len(resident.days_off))}"
-                    ).classes("rbs-type-body rbs-text-muted")
-                ui.space()
-                ui.button("Edit info/time off", icon="edit", on_click=on_edit).props(
-                    SECONDARY_BUTTON_PROPS
-                )
-                with ui.button(
-                    icon="arrow_back",
-                    on_click=partial(on_select, None),
-                ).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Back to resident directory'",
-                    )
-                ):
-                    ui.tooltip("Back to resident directory")
+        master_detail.person_summary(
+            "resident",
+            resident.name,
+            f"{instance.training_level_label(resident.pgy)} · "
+            f"{_vacation_week_count_label(len(resident.vacation_weeks))} · "
+            f"{_individual_day_count_label(len(resident.days_off))}",
+            on_edit=on_edit,
+            on_back=partial(on_select, None),
+        )
         _resident_schedule_workspace(
             instance,
             schedule,
@@ -380,16 +364,13 @@ def _resident_form(
     resident: Resident | None,
     on_cancel: Callable[[], None],
     on_save: SaveResident,
+    guard: EditorGuard | None = None,
 ) -> None:
     from nicegui import ui
 
     creating = resident is None
-    title = "New resident" if creating else "Edit resident"
-    subtitle = (
-        "Add a resident to this workspace."
-        if creating
-        else f"Update {resident.name}'s information."
-    )
+    if guard is None:
+        guard = EditorGuard()
     initial_name = resident.name if resident is not None else ""
     pgy_options = instance.training_level_name_options
     default_pgy = resident.pgy if resident is not None else next(iter(pgy_options), 1)
@@ -400,7 +381,7 @@ def _resident_form(
     save_icon = "person_add" if creating else "save"
     controls: dict = {}
 
-    def save() -> None:
+    def save() -> bool:
         try:
             name = controls["name"]
             pgy = controls["pgy"]
@@ -422,86 +403,86 @@ def _resident_form(
             else:
                 updated = replace_resident(instance, resident.id, saved_resident)
                 message = f"Saved {saved_resident.name}"
-            ui.notify(message, type="positive")
-            on_save(updated, saved_resident.id)
+            # Persisting can replace the detail panel and its confirmation dialog.
+            with ui.context.client:
+                on_save(updated, saved_resident.id)
+                guard.clear()
+                ui.notify(message, type="positive")
+            return True
         except (ValidationError, ValueError) as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
+            ui.notify(_validation_message(exc), type="negative", multi_line=True)
+            return False
 
-    with master_detail.detail_card():
-        with ui.row().classes("w-full items-center justify-between gap-4 p-5"):
-            with ui.column().classes("gap-0"):
-                ui.label(title).classes("rbs-type-page-title")
-                ui.label(subtitle).classes("rbs-text-muted")
-            with ui.row().classes("items-center gap-2"):
-                ui.button(
-                    save_label,
-                    icon=save_icon,
-                    on_click=save,
-                ).props(PRIMARY_BUTTON_PROPS)
-                with ui.button(icon="close", on_click=on_cancel).props(
-                    button_props(
-                        ICON_BUTTON_PROPS,
-                        "aria-label='Cancel resident editing'",
-                    )
-                ):
-                    ui.tooltip("Cancel resident editing")
-        ui.separator()
-        with ui.column().classes("w-full gap-5 p-5"):
-            with ui.column().classes("w-full gap-3"):
-                ui.label("Basic information").classes("rbs-type-section-title")
-                with ui.row().classes("w-full items-start gap-4"):
-                    name = (
-                        ui.input("Full name", value=initial_name)
-                        .props("outlined autofocus" if creating else "outlined")
-                        .classes("w-full md:flex-1")
-                    )
-                    if creating:
-                        # The autofocus prop alone does not move focus when the
-                        # form mounts after clicking New resident, so focus the
-                        # name field explicitly on open.
-                        name.run_method("focus")
-                    pgy = (
-                        ui.select(
-                            pgy_options,
-                            value=default_pgy,
-                            label="Training level",
-                        )
-                        .props("outlined options-dense")
-                        .classes("w-full md:w-56")
-                    )
-
+    def details() -> None:
+        with ui.row().classes("w-full items-start gap-4"):
+            name = (
+                ui.input("Full name", value=initial_name)
+                .props("outlined autofocus" if creating else "outlined")
+                .classes("w-full md:flex-1")
+            )
+            if creating:
+                # Autofocus alone does not move focus after clicking New resident.
+                name.run_method("focus")
             controls["name"] = name
-            controls["pgy"] = pgy
+            controls["pgy"] = (
+                ui.select(pgy_options, value=default_pgy, label="Training level")
+                .props("outlined options-dense")
+                .classes("w-full md:w-56")
+            )
             controls["default_pgy"] = default_pgy
 
-            if not creating:
-                with ui.column().classes("rbs-resident-form-section w-full gap-3 rounded p-4"):
-                    with ui.column().classes("gap-0"):
-                        ui.label("Vacation and Other Days Off (single days)").classes(
-                            "rbs-type-section-title"
+    with master_detail.editor_card(
+        "New resident" if resident is None else f"Edit resident · {resident.name}",
+        save_label=save_label,
+        save_icon=save_icon,
+        on_save=save,
+        close_label="Cancel resident editing",
+        on_close=partial(confirm_guarded_navigation, guard, on_cancel, proceed_after_save=False),
+    ):
+        if creating:
+            with ui.column().classes("w-full p-5"):
+                details()
+        else:
+            with page_shells.section_tabs().classes("w-full") as tabs:
+                general = ui.tab("details", label="Details")
+                time_off = ui.tab("time_off", label="Time off")
+                clinic = ui.tab("continuity_clinic", label="Continuity clinic")
+            with ui.tab_panels(tabs, value=general, animated=False).classes("w-full"):
+                with ui.tab_panel(general).classes("p-5"):
+                    details()
+                with ui.tab_panel(time_off).classes("gap-5 p-5"):
+                    with page_shells.editor_section("Vacation weeks"):
+                        controls["vacation_weeks"] = _vacation_week_editor(
+                            instance, initial_vacations
                         )
-                        ui.label("Add whole vacation weeks or individual full days away.").classes(
-                            "rbs-type-caption rbs-text-muted"
-                        )
-                    controls["vacation_weeks"] = _vacation_week_editor(
-                        instance, initial_vacations
-                    )
                     ui.separator()
-                    controls["days_off"] = _days_off_editor(instance, initial_days_off)
+                    with page_shells.editor_section("Individual days off"):
+                        controls["days_off"] = _days_off_editor(instance, initial_days_off)
+                with ui.tab_panel(clinic).classes("p-5"):
+                    with page_shells.editor_section(
+                        "Continuity clinic half-days",
+                        description="These sessions recur every eligible week except during "
+                        "Away rotations.",
+                    ):
+                        controls["clinic_half_days"] = _resident_clinic_half_day_editor(
+                            instance, initial_clinic_half_days
+                        )
 
-            if not creating:
-                with ui.column().classes("rbs-resident-form-section w-full gap-3 rounded p-4"):
-                    with ui.column().classes("gap-0"):
-                        ui.label("Continuity clinic half-days").classes("rbs-type-section-title")
-                        ui.label(
-                            "These recurring sessions are added to the Clinic Schedule in "
-                            "every eligible week. They are omitted while the resident is on "
-                            "an Away rotation."
-                        ).classes("rbs-type-caption rbs-text-muted")
-                    controls["clinic_half_days"] = _resident_clinic_half_day_editor(
-                        instance,
-                        initial_clinic_half_days,
-                    )
+    def draft() -> tuple:
+        return (
+            controls["name"].value,
+            controls["pgy"].value,
+            controls.get("vacation_weeks"),
+            controls.get("days_off"),
+            controls.get("clinic_half_days"),
+        )
+
+    initial = deepcopy(draft())
+    guard.is_dirty = lambda: draft() != initial
+    guard.save = save
+    guard.subject = "the new resident" if resident is None else resident.name
+    guard.save_label = save_label
+    guard.save_icon = save_icon
 
 
 def _empty_resident_detail(missing_id: str | None) -> None:
@@ -516,21 +497,6 @@ def _empty_resident_detail(missing_id: str | None) -> None:
         title=title,
         description=description,
     )
-
-
-def _resident_initials(name: str) -> str:
-    parts = [part for part in name.split() if part]
-    if not parts:
-        return "?"
-    return "".join(part[0].upper() for part in parts[:2])
-
-
-def _resident_avatar(name: str, *, large: bool = False) -> None:
-    from nicegui import ui
-
-    classes = "rbs-resident-avatar rbs-resident-avatar-large" if large else "rbs-resident-avatar"
-    with ui.avatar(color=None).classes(classes):
-        ui.label(_resident_initials(name)).classes("rbs-resident-initials")
 
 
 def _week_count_label(count: int) -> str:
@@ -560,15 +526,12 @@ def _vacation_week_editor(
     from nicegui import ui
 
     weeks = sorted(initial_weeks)
-    ui.label("Vacation weeks").classes("rbs-type-control-label")
     selected_container = ui.column().classes("w-full gap-2")
 
     def render_selected() -> None:
         selected_container.clear()
         with selected_container:
-            if not weeks:
-                ui.label("No vacation weeks selected.").classes("rbs-type-body rbs-text-muted")
-            else:
+            if weeks:
                 with ui.row().classes("w-full gap-2"):
                     for week in weeks:
                         monday = vacation_monday(instance, week)
@@ -599,7 +562,7 @@ def _vacation_week_editor(
 
     render_selected()
 
-    with ui.row().classes("w-full items-end gap-2"):
+    with ui.row().classes("w-full items-center gap-2"):
         calendar = time_away_calendar(instance, vacation=True)
         selected_date = calendar.selected_date
 
@@ -627,10 +590,6 @@ def _days_off_editor(
     from nicegui import ui
 
     days = sorted(initial_days)
-    ui.label("Other days off").classes("rbs-type-control-label")
-    ui.label("Choose individual full days away from the program.").classes(
-        "rbs-type-caption rbs-text-muted"
-    )
     selected_container = ui.column().classes("w-full gap-2")
 
     def render_selected() -> None:
@@ -661,7 +620,7 @@ def _days_off_editor(
 
     render_selected()
 
-    with ui.row().classes("w-full items-end gap-2"):
+    with ui.row().classes("w-full items-center gap-2"):
         calendar = time_away_calendar(instance, vacation=False)
         selected_date = calendar.selected_date
 

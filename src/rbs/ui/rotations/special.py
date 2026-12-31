@@ -14,6 +14,7 @@ from rbs.models.resident import resident_display_sort_key
 from rbs.models.special import SpecialRotation, SpecialRotationKind
 from rbs.ui import master_detail
 from rbs.ui.buttons import DESTRUCTIVE_ICON_BUTTON_PROPS, ICON_BUTTON_PROPS
+from rbs.ui.confirmations import confirm_removal
 from rbs.ui.editor_common import (
     _validation_message,
 )
@@ -172,19 +173,25 @@ def _special_rotation_row(
             ),
         ).props(ICON_BUTTON_PROPS)
         edit.props["aria-label"] = f"Edit special rotation {special.name}"
+        edit.tooltip("Edit special rotation")
 
         def delete_special() -> None:
-            try:
-                updated = remove_special_rotation(instance, special.id)
-                ui.notify(f"Removed {special.name}", type="positive")
-                on_save(updated, selected_rotation_id)
-            except (ValidationError, ValueError) as exc:
-                ui.notify(_validation_message(exc), type="negative", multi_line=True)
+            confirm_removal(
+                title=f"Delete {special.name}?",
+                description="This special rotation will be removed for all assigned residents.",
+                detail=f"{_special_rotation_period_label(special)} · {names}",
+                action_label="Delete special rotation",
+                on_remove=lambda: on_save(
+                    remove_special_rotation(instance, special.id), selected_rotation_id
+                ),
+                success_message=f"Removed {special.name}",
+            )
 
         delete = ui.button(icon="delete_outline", on_click=delete_special).props(
             DESTRUCTIVE_ICON_BUTTON_PROPS
         )
         delete.props["aria-label"] = f"Delete special rotation {special.name}"
+        delete.tooltip("Delete special rotation")
 
 
 def _special_rotation_period_label(special: SpecialRotation) -> str:

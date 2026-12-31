@@ -43,10 +43,10 @@ def solve_summary(
             return "Needs allocation", PILL_ALERT
         return "Cannot solve", PILL_ALERT
     if workspace.solution_is_out_of_date:
-        return "Solver out of date", PILL_WARN
+        return "Schedule out of date", PILL_WARN
     if workspace.schedule is None:
         return (
-            ("Solver out of date", PILL_WARN)
+            ("Schedule out of date", PILL_WARN)
             if workspace.stale_schedule
             else (
                 "Not solved",

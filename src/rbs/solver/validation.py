@@ -13,6 +13,7 @@ from rbs.solver.validation_attendings import _validate_attending_work
 from rbs.solver.validation_coverage import (
     _successful_schedule,
     _validate_block_vacation_limits,
+    _validate_curriculum,
     _validate_locks,
     _validate_resident_coverage,
     _validate_rotation_capacities,
@@ -48,6 +49,7 @@ def validate_schedule(
     *,
     precepting_maximums: bool = True,
     required_clinic_sessions: bool = True,
+    required_blocks: bool = True,
 ) -> ScheduleValidationResult:
     """Validate a schedule through independent identity, block, and clinic rules.
 
@@ -78,6 +80,8 @@ def validate_schedule(
     )
     _validate_elective_policies(instance, schedule, errors)
     successful = _successful_schedule(schedule)
+    if successful and required_blocks:
+        _validate_curriculum(instance, schedule, errors)
     if successful and required_clinic_sessions:
         errors.extend(missing_required_clinic_sessions(instance, schedule))
     _validate_resident_coverage(
@@ -206,10 +210,11 @@ def validate_schedule_or_raise(
     *,
     precepting_maximums: bool = True,
     required_clinic_sessions: bool = True,
+    required_blocks: bool = True,
 ) -> None:
     result = validate_schedule(
         instance, schedule, precepting_maximums=precepting_maximums,
-        required_clinic_sessions=required_clinic_sessions,
+        required_clinic_sessions=required_clinic_sessions, required_blocks=required_blocks,
     )
     if result.errors:
         preview = "; ".join(result.errors[:5])
@@ -223,6 +228,7 @@ def validate_persistable_schedule_or_raise(
     prior: Schedule | None = None,
     precepting_maximums: bool = True,
     required_clinic_sessions: bool = True,
+    required_blocks: bool = True,
 ) -> Schedule:
     """Return revalidated output, permitting an explicitly unsolved working draft.
 
@@ -249,6 +255,6 @@ def validate_persistable_schedule_or_raise(
         return schedule
     validate_schedule_or_raise(
         instance, schedule, precepting_maximums=precepting_maximums,
-        required_clinic_sessions=required_clinic_sessions,
+        required_clinic_sessions=required_clinic_sessions, required_blocks=required_blocks,
     )
     return schedule

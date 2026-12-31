@@ -15,12 +15,12 @@ from rbs.training_levels import (
     update_training_level,
 )
 from rbs.ui.buttons import (
-    DESTRUCTIVE_BUTTON_PROPS,
     DESTRUCTIVE_ICON_BUTTON_PROPS,
     PRIMARY_BUTTON_PROPS,
     SECONDARY_BUTTON_PROPS,
     TERTIARY_BUTTON_PROPS,
 )
+from rbs.ui.confirmations import confirm_removal
 from rbs.workspaces import InstanceEditImpact
 
 PersistInstance = Callable[..., None]
@@ -303,29 +303,17 @@ def _open_remove_dialog(
     pgy: int,
     persist_instance: PersistInstance,
 ) -> None:
-    from nicegui import ui
-
     curriculum = instance.curriculum_for(pgy)
-    with ui.dialog() as dialog, ui.card().classes("w-full max-w-lg gap-4"):
-        ui.label(f"Delete {curriculum.display_label}?").classes("rbs-type-dialog-title")
-        ui.label(
+    confirm_removal(
+        title=f"Delete {curriculum.display_label}?",
+        description=(
             "Its curriculum and all training-level-specific rotation, clinic, "
             "and grouping rules will be removed."
-        ).classes("rbs-type-body rbs-text-muted")
-
-        def remove() -> None:
-            try:
-                updated = remove_training_level(instance, pgy)
-                dialog.close()
-                ui.notify("Training level deleted", type="positive")
-                persist_instance(
-                    updated,
-                    impact=InstanceEditImpact.COMPATIBLE_CONFIGURATION,
-                )
-            except (ValidationError, ValueError) as exc:
-                ui.notify(str(exc), type="negative", multi_line=True)
-
-        with ui.row().classes("w-full justify-end gap-2"):
-            ui.button("Cancel", on_click=dialog.close).props(TERTIARY_BUTTON_PROPS)
-            ui.button("Delete", icon="delete", on_click=remove).props(DESTRUCTIVE_BUTTON_PROPS)
-    dialog.open()
+        ),
+        action_label="Delete training level",
+        on_remove=lambda: persist_instance(
+            remove_training_level(instance, pgy),
+            impact=InstanceEditImpact.COMPATIBLE_CONFIGURATION,
+        ),
+        success_message="Training level deleted",
+    )

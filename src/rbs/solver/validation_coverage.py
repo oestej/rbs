@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
+from rbs.models.elective import PLACEHOLDER_ELECTIVE_ID
 from rbs.models.enums import RotationKind, SolverStatus
 from rbs.models.instance import SolverProblem
 from rbs.models.rotation import RotationBlockConfig
@@ -42,6 +43,68 @@ def _validate_resident_coverage(
             warnings.append(f"{resident_id} has no assignments but is not listed as unassigned")
 
 
+def _validate_curriculum(
+    instance: SolverProblem, schedule: Schedule, errors: list[str],
+) -> None:
+    """Count complete source blocks, including blocks split into assignment rows."""
+    blocks: Counter[tuple[str, str, bool, int, int]] = Counter()
+    for item in schedule.assignments:
+        start = item.block_start_week or item.start_week
+        duration = item.block_duration_weeks or len(item.weeks)
+        blocks[item.resident_id, item.rotation_id, item.elective, start, duration] += len(
+            item.weeks
+        )
+    direct = defaultdict(Counter)
+    electives = defaultdict(Counter)
+    for (resident_id, rotation_id, elective, start, duration), weeks in blocks.items():
+        # Assignment ranges are contained in the source block and cannot overlap.
+        if weeks != duration:
+            errors.append(f"{resident_id} {rotation_id} block at week {start} is incomplete")
+        counts = electives if elective else direct
+        counts[resident_id][rotation_id, duration] += 1
+
+    for resident in instance.residents:
+        required, slots, named = instance.effective_resident_block_inventory(
+            resident.id, resident.pgy
+        )
+        actual = direct[resident.id]
+        for key in sorted(required.keys() | actual.keys()):
+            rotation, duration = key
+            expected = required.get(key, 0)
+            if actual[key] != expected:
+                errors.append(
+                    f"{resident.id} needs {expected} {duration}-week {rotation} blocks, "
+                    f"got {actual[key]}"
+                )
+        # Reserve named overrides before matching remaining electives by duration.
+        remaining = electives[resident.id]
+        for (rotation, duration), count in named.items():
+            target = PLACEHOLDER_ELECTIVE_ID if instance.use_placeholder_electives else rotation
+            remaining[target, duration] -= count
+            if remaining[target, duration] < 0:
+                errors.append(f"{resident.id} is missing a {duration}-week {target} elective")
+        available = Counter()
+        for (rotation, duration), count in remaining.items():
+            if instance.use_placeholder_electives and rotation != PLACEHOLDER_ELECTIVE_ID:
+                errors.append(f"{resident.id} needs a placeholder elective instead of {rotation}")
+            if count > 0:
+                available[duration] += count
+        for duration in sorted(slots.keys() | available.keys()):
+            expected = slots.get(duration, 0)
+            if available[duration] != expected:
+                errors.append(
+                    f"{resident.id} needs {expected} {duration}-week elective slots, "
+                    f"got {available[duration]}"
+                )
+    for fixed in instance.manual_clinic_blocks:
+        key = (fixed.resident_id, fixed.rotation_id, False, fixed.start_week, fixed.duration_weeks)
+        if blocks[key] != fixed.duration_weeks:
+            errors.append(
+                f"{fixed.resident_id} needs a {fixed.duration_weeks}-week Clinic block "
+                f"starting in week {fixed.start_week}"
+            )
+
+
 def _validate_locks(
     instance: SolverProblem,
     schedule: Schedule,
@@ -52,11 +115,12 @@ def _validate_locks(
         return
     for lock in instance.locks:
         expected_rotation_id = effective_lock_rotation_id(instance, lock)
-        expected_key = (expected_rotation_id, lock.elective)
         if lock.exact_block:
             actual = schedule.assignment_for(lock.resident_id, lock.weeks[0])
-            actual_key = (actual.rotation_id, actual.elective) if actual is not None else None
-            if actual is None or actual_key != expected_key or actual.weeks != lock.weeks:
+            if (
+                actual is None or not lock.matches_rotation(actual.rotation_id, actual.elective)
+                or actual.weeks != lock.weeks
+            ):
                 actual_label = (
                     None
                     if actual is None
@@ -72,8 +136,7 @@ def _validate_locks(
             continue
         for week in lock.weeks:
             actual = schedule.assignment_for(lock.resident_id, week)
-            actual_key = (actual.rotation_id, actual.elective) if actual is not None else None
-            if actual_key == expected_key:
+            if actual is not None and lock.matches_rotation(actual.rotation_id, actual.elective):
                 continue
             actual_label = (
                 None

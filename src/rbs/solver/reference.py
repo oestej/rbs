@@ -272,10 +272,7 @@ def occurrence_can_cover_week(
             for start in starts.get(occurrence.key, ())
         )
     for lock in covering:
-        if (occurrence.rotation_id, occurrence.elective) != (
-            lock.rotation_id,
-            lock.elective,
-        ):
+        if not lock.matches_rotation(occurrence.rotation_id, occurrence.elective):
             return False
         if lock.exact_block and (
             occurrence.duration_weeks != len(lock.weeks)

@@ -252,7 +252,7 @@ BLOCK_LABEL_FIT_SCRIPT = """
     // Finish each write/read phase for the whole batch before starting the next.
     // Interleaving these operations forces a new layout for every abbreviated label.
     visible.forEach((label) => label.classList.remove('is-code'));
-    const overflow = visible.map((label) => label.scrollWidth > label.clientWidth + 1);
+    const overflow = visible.map((label) => label.scrollWidth > label.clientWidth);
     visible.forEach((label, index) => label.classList.toggle('is-code', overflow[index]));
     if (arrowNeedsLayout) {
       arrowNeedsLayout = false;
@@ -272,8 +272,32 @@ BLOCK_LABEL_FIT_SCRIPT = """
     });
     scheduleFit();
   });
+  // A narrower window can push the active tab out of view. Rebuilt directories
+  // also start at the top even when the selected row is farther down the list.
+  // Scroll only the local list or tab strip, leaving the document in place.
+  const selectionContainers = '.rbs-workspace-navigation .q-tabs__content, '
+    + '.rbs-section-tabs .q-tabs__content, .rbs-master-directory-body';
+  const selectionObserver = new ResizeObserver((entries) => {
+    for (const {target} of entries) {
+      if (!target.clientWidth || !target.clientHeight) continue;
+      const directory = target.classList.contains('rbs-master-directory-body');
+      const active = target.querySelector(directory ? '.rbs-master-selected' : '.q-tab--active');
+      if (!active) continue;
+      const bounds = target.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (directory) {
+        if (item.top < bounds.top) target.scrollTop += item.top - bounds.top;
+        else if (item.bottom > bounds.bottom) target.scrollTop += item.bottom - bounds.bottom;
+      } else {
+        if (item.left < bounds.left) target.scrollLeft += item.left - bounds.left;
+        else if (item.right > bounds.right) target.scrollLeft += item.right - bounds.right;
+      }
+    }
+  });
   const discover = (node) => {
     if (!(node instanceof Element)) return;
+    if (node.matches(selectionContainers)) selectionObserver.observe(node);
+    node.querySelectorAll(selectionContainers).forEach((el) => selectionObserver.observe(el));
     const added = node.matches('.rbs-block-name') ? [node] : [];
     added.push(...node.querySelectorAll('.rbs-block-name'));
     added.forEach((label) => {

@@ -1197,7 +1197,7 @@ def test_a_schedule_left_behind_by_an_edit_reads_as_out_of_date(tmp_path) -> Non
 
     refreshed = store.get(workspace.id)
     assert refreshed.solution_is_out_of_date
-    assert solve_summary(refreshed) == ("Solver out of date", PILL_WARN)
+    assert solve_summary(refreshed) == ("Schedule out of date", PILL_WARN)
 
 
 def test_an_incomplete_schedule_asks_for_a_solve(tmp_path) -> None:
@@ -1527,5 +1527,58 @@ def test_solve_chip_appears_and_updates_tooltip_after_editing_a_solved_workspace
     _refresh_status_chips(session)
 
     assert session.solve_chip.visible is True
-    assert session.solve_chip.text == "Solver out of date"
+    assert session.solve_chip.text == "Schedule out of date"
     assert session.solve_chip_tooltip._text == "Solution out of date"
+
+
+@pytest.mark.parametrize("intervening_edit", [False, True])
+def test_fallback_download_needs_confirmation_of_the_same_revision(
+    tmp_path, monkeypatch, intervening_edit,
+):
+    from nicegui import ui
+
+    from rbs.ui.workspaces.close import save_binding
+
+    monkeypatch.setattr(ui, "notify", lambda *a, **kw: None)
+    session, store = _dirty_session(tmp_path)
+    ws = session.workspace()
+    closed = []
+    record, _ = save_binding(session, ws, on_saved=lambda: closed.append(ws.id))
+    before = set(ui.context.client.elements)
+    event = {"outcome": "downloaded:year.rbsc", "revision": ws.workspace_revision}
+    record(SimpleNamespace(args=event))
+    assert store.get(ws.id).has_unsaved_changes and not closed
+    button = next(
+        item for item in _created(before) if item._props.get("label") == "Confirm and close"
+    )
+    if intervening_edit:
+        store.rename(ws.id, "Later edit", expected_workspace_revision=ws.workspace_revision)
+    _click(button)
+    assert store.get(ws.id).has_unsaved_changes == intervening_edit
+    assert closed == ([] if intervening_edit else [ws.id])
+
+
+def test_save_handler_uses_the_dialog_revision_and_live_header_attributes():
+    import json
+    import shutil
+    import subprocess
+
+    from rbs.ui.workspaces.file_handle import save_js_handler
+
+    if not shutil.which("node"):
+        pytest.skip("The browser handler test needs Node.js")
+    handler = save_js_handler("/dialog", "year.rbsc", "qa", revision=4)
+    script = """
+const window = { rbsSaveWorkspace: async url => 'saved:' + url };
+const emit = event => console.log(JSON.stringify(event));
+const save = (""" + handler + """);
+(async () => {
+  await save({currentTarget: {dataset:{}}, target: {closest: () => null}});
+  await save({currentTarget: {dataset:{rbsSaveUrl:'/header', rbsSaveRevision:'7'}}});
+})();
+"""
+    events = subprocess.check_output(["node", "-e", script], text=True).splitlines()
+    assert [json.loads(line) for line in events] == [
+        {"outcome": "saved:/dialog", "revision": 4},
+        {"outcome": "saved:/header", "revision": 7},
+    ]

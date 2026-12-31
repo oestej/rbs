@@ -287,8 +287,8 @@ def configure_logging(config: LoggingConfig) -> LoggingRuntime:
             dependency.handlers.clear()
             dependency.propagate = True
         logging.getLogger("uvicorn.access").disabled = True
-        logging.getLogger("httpx").setLevel(logging.WARNING)
-        logging.getLogger("httpcore").setLevel(logging.WARNING)
+        for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
+            logging.getLogger(name).setLevel(logging.WARNING)
         logging.captureWarnings(True)
 
         structlog.configure(

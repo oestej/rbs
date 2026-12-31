@@ -116,7 +116,6 @@ def test_schedule_sections_are_built_when_their_tab_is_opened() -> None:
 
 def test_ranking_electives_repeatedly_does_not_accumulate_orphaned_rows() -> None:
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.ui.residents.electives import (
         elective_preference_options,
@@ -166,11 +165,6 @@ def test_ranking_electives_repeatedly_does_not_accumulate_orphaned_rows() -> Non
             and element.__class__.__name__ == "Select"
         )
         select.value = value
-        for listener in select._event_listeners.values():
-            if listener.type == "update:model-value":
-                listener.handler(
-                    ValueChangeEventArguments(sender=select, client=select.client, value=value)
-                )
 
     resident = state["instance"].residents_by_id[resident_id]
     options = list(elective_preference_options(state["instance"], resident))
@@ -299,7 +293,6 @@ def test_elective_preference_tab_renders_empty_fallback_state_and_stays_active()
 
 def test_elective_preference_changes_add_reorder_and_remove_autosave() -> None:
     from nicegui import ui
-    from nicegui.events import ValueChangeEventArguments
 
     from rbs.ui.residents.electives import render_elective_preferences
 
@@ -331,14 +324,6 @@ def test_elective_preference_changes_add_reorder_and_remove_autosave() -> None:
             if element.__class__.__name__ == "Select"
         )
 
-    def fire_value_change(select, value):
-        select.value = value
-        for listener in select._event_listeners.values():
-            if listener.type == "update:model-value":
-                listener.handler(
-                    ValueChangeEventArguments(sender=select, client=select.client, value=value)
-                )
-
     def saved_preferences(index: int):
         updated, resident_id, _preserve = saved[index]
         assert resident_id == resident.id
@@ -353,13 +338,13 @@ def test_elective_preference_changes_add_reorder_and_remove_autosave() -> None:
         ]
 
     # Choosing a service adds it and saves without any button.
-    fire_value_change(find_select(), "geriatrics|2")
+    find_select().set_value("geriatrics|2")
     assert len(saved) == 1
     assert [(item.rotation_id, item.duration_weeks) for item in saved_preferences(0)] == [
         ("geriatrics", 2)
     ]
     assert find_select().value is None
-    fire_value_change(find_select(), "night_float|2")
+    find_select().set_value("night_float|2")
     assert len(saved) == 2
     assert [(item.rotation_id, item.duration_weeks) for item in saved_preferences(1)] == [
         ("geriatrics", 2),
@@ -557,6 +542,124 @@ def test_edit_resident_form_does_not_request_focus(monkeypatch) -> None:
     assert "Continuity clinic half-days" in labels
 
 
+def _click_resident_control(element) -> None:
+    from nicegui.events import ClickEventArguments
+
+    listener = next(e for e in element._event_listeners.values() if e.type == "click")
+    listener.handler(ClickEventArguments(sender=element, client=element.client))
+
+
+def test_resident_form_tab_changes_alone_do_not_trigger_a_discard_prompt() -> None:
+    from nicegui import ui
+
+    from rbs.ui.residents.tab import _resident_form
+
+    instance = sample_instance()
+    closed = []
+    with ui.column() as form:
+        _resident_form(
+            instance,
+            resident=instance.residents[0],
+            on_cancel=lambda: closed.append(True),
+            on_save=lambda *_: pytest.fail("Closing an unchanged form should not save"),
+        )
+    tabs = next(e for e in form.descendants() if isinstance(e, ui.tabs))
+    sections = [e for e in tabs.descendants() if isinstance(e, ui.tab)]
+    assert [tab.label for tab in sections] == ["Details", "Time off", "Continuity clinic"]
+    assert all(not tab.icon for tab in sections)
+    for section in sections:
+        tabs.value = section
+    close = next(
+        e for e in form.descendants() if e.props.get("aria-label") == "Cancel resident editing"
+    )
+    _click_resident_control(close)
+    assert closed == [True]
+
+
+def test_resident_directory_switch_guards_and_saves_one_draft_across_tabs() -> None:
+    from nicegui import ui
+
+    instance = sample_instance()
+    resident, other = instance.residents[:2]
+    saved, selected = [], []
+    with ui.column() as page:
+        panel = render_residents_tab(
+            instance,
+            selected_resident_id=resident.id,
+            on_select=selected.append,
+            on_save=lambda *args: saved.append(args),
+        )
+
+    def button(parent, label):
+        return next(e for e in parent.descendants() if isinstance(e, ui.button) and e.text == label)
+
+    _click_resident_control(button(panel, "Edit resident"))
+    tabs = next(e for e in panel.descendants() if isinstance(e, ui.tabs))
+    name = next(e for e in panel.descendants() if e.props.get("label") == "Full name")
+    name.value = "Avery Tran"
+    tabs.value = "time_off"
+    vacation = next(e for e in panel.descendants() if "rbs-vacation-chip" in e.classes)
+    vacation.value = False
+    tabs.value = "continuity_clinic"
+    _click_resident_control(button(panel, "Add half-day"))
+    tabs.value = "details"
+    assert name.value == "Avery Tran"
+
+    next_resident = next(
+        e for e in page.descendants()
+        if isinstance(e, ui.item)
+        and any(getattr(child, "text", None) == other.name for child in e.descendants())
+    )
+    before = set(ui.context.client.elements)
+    _click_resident_control(next_resident)
+    assert not selected and not saved
+    dialog = next(
+        e for key, e in ui.context.client.elements.items()
+        if key not in before and isinstance(e, ui.dialog) and e.value
+    )
+    _click_resident_control(button(dialog, "Save changes"))
+    assert selected == [other.id]
+    [(updated, saved_id)] = saved
+    assert saved_id == resident.id
+    edited = updated.residents_by_id[saved_id]
+    assert edited.name == "Avery Tran"
+    assert edited.vacation_weeks == resident.vacation_weeks[1:]
+    assert len(edited.clinic_half_days) == len(resident.clinic_half_days) + 1
+    assert edited.elective_preferences == resident.elective_preferences
+
+
+def test_saving_from_the_close_prompt_does_not_rebuild_a_replaced_panel() -> None:
+    from nicegui import ui
+
+    instance = sample_instance()
+    with ui.column() as page:
+        panel = render_residents_tab(
+            instance,
+            selected_resident_id=instance.residents[0].id,
+            on_select=lambda _: pytest.fail("Saving already selects the resident"),
+            on_save=lambda *_: page.clear(),
+        )
+    with panel:
+        _click_resident_control(next(
+            e for e in panel.descendants() if isinstance(e, ui.button) and e.text == "Edit resident"
+        ))
+        next(e for e in panel.descendants() if e.props.get("label") == "Full name").value = "Test"
+        before = set(ui.context.client.elements)
+        _click_resident_control(next(
+            e for e in panel.descendants() if e.props.get("aria-label") == "Cancel resident editing"
+        ))
+    prompt = next(
+        e for key, e in ui.context.client.elements.items()
+        if key not in before and isinstance(e, ui.dialog) and e.value
+    )
+    with prompt:
+        _click_resident_control(next(
+            e for e in prompt.descendants() if isinstance(e, ui.button) and e.text == "Save changes"
+        ))
+    assert panel.is_deleted
+    assert not list(panel.descendants())
+
+
 def test_resident_form_save_sits_beside_close_without_cancel_button() -> None:
     from nicegui import ui
 
@@ -661,7 +764,7 @@ def test_resident_view_prioritizes_schedule_and_keeps_edit_secondary() -> None:
     ]
     schedule_tabs = next(element for element in created if element.__class__.__name__ == "Tabs")
     export_button = next(
-        element for element in created if element._props.get("label") == "Export to PDF"
+        element for element in created if element._props.get("label") == "Export PDF"
     )
     back_button = next(
         element
@@ -669,9 +772,9 @@ def test_resident_view_prioritizes_schedule_and_keeps_edit_secondary() -> None:
         if element.__class__.__name__ == "Button" and element._props.get("icon") == "arrow_back"
     )
     assert "Schedule" not in buttons
-    assert buttons["Edit info/time off"]["outline"]
+    assert buttons["Edit resident"]["outline"]
     assert back_button._props["aria-label"] == "Back to resident directory"
-    assert buttons["Export to PDF"]["outline"]
+    assert buttons["Export PDF"]["outline"]
     assert "Avery Chen's schedule" not in labels
     assert "PGY 1 · 4 vacation weeks · No individual days off" in labels
     assert "Resident details" not in labels

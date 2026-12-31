@@ -19,7 +19,8 @@ from rbs.models.resident import Resident, ResidentClinicHalfDay
 from rbs.models.rotation import rotation_display_sort_key
 from rbs.models.schedule import AssignedClinic, Schedule
 from rbs.solver.attending_availability import schedule_capacity_view
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
+from rbs.ui.buttons import export_buttons
 from rbs.ui.clinic.projection import clinic_weekdays, occupancy
 from rbs.ui.editor_common import _default_block_duration
 from rbs.ui.half_day_schedule import (
@@ -175,9 +176,8 @@ def _resident_schedule_workspace(
     with master_detail.detail_card():
         with ui.row().classes("rbs-resident-schedule-header w-full items-center gap-4 px-4"):
             with (
-                ui.tabs(on_change=handle_section_change)
-                .props("dense no-caps inline-label align=left")
-                .classes("rbs-resident-schedule-tabs min-w-0 flex-1") as tabs
+                page_shells.section_tabs(on_change=handle_section_change)
+                .classes("rbs-resident-schedule-tabs flex-1") as tabs
             ):
                 block_tab = ui.tab(
                     "resident_block_schedule",
@@ -194,12 +194,7 @@ def _resident_schedule_workspace(
                     label="Elective preferences",
                     icon="format_list_numbered",
                 )
-            with ui.row().classes("rbs-resident-schedule-actions items-center gap-2"):
-                ui.button(
-                    "Export to PDF",
-                    icon="picture_as_pdf",
-                    on_click=export_to_pdf,
-                ).props("outline no-caps").classes("whitespace-nowrap")
+            export_buttons(on_pdf=export_to_pdf).classes("rbs-resident-schedule-actions")
         section_tabs = {
             "resident_block_schedule": block_tab,
             "resident_clinic_schedule": clinic_tab,
@@ -334,8 +329,7 @@ def _resident_block_schedule_manager(
         for lock in instance.locks
         if lock.source == "manual"
         and lock.resident_id == resident.id
-        and lock.rotation_id == block.rotation_id
-        and lock.elective == block.elective
+        and lock.matches_rotation(block.rotation_id, block.elective)
         and set(lock.weeks) == set(block.weeks)
     }
     unmatched_manual = [
@@ -1408,7 +1402,7 @@ def _reveal_schedule_target(lane) -> None:
     ui.run_javascript(f"""(() => {{
         let attempts = 0;
         const reveal = () => {{
-            const lane = document.getElementById('c{lane.id}');
+            const lane = document.getElementById('{lane.html_id}');
             if (lane && lane.getClientRects().length) {{
                 lane.scrollIntoView({{block: 'center'}});
                 lane.focus({{preventScroll: true}});
@@ -2285,9 +2279,11 @@ def _resident_clinic_site_menu(
     from nicegui import ui
 
     assert state.visible_slot is not None
-    current_site = state.visible_slot.site or context.instance.clinic_policy.primary_site_id
+    current_site = state.visible_slot.site
+    if current_site is None and not context.schedule.is_working_draft:
+        current_site = context.instance.clinic_policy.primary_site_id
     original_site = state.visible_slot.manual_override_original_site
-    if original_site is not None:
+    if original_site in context.instance.clinic_policy.site_ids:
         reset_item = ui.menu_item(
             "Reset to " + context.instance.clinic_policy.site_name(original_site),
             on_click=partial(

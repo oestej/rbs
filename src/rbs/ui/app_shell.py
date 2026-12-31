@@ -46,9 +46,9 @@ from rbs.ui.block_schedule_pdf import (
 from rbs.ui.buttons import (
     ICON_BUTTON_PROPS,
     PRIMARY_BUTTON_PROPS,
-    SECONDARY_BUTTON_PROPS,
     TERTIARY_BUTTON_PROPS,
     button_props,
+    export_buttons,
 )
 from rbs.ui.clinic.board import render_clinic_html, render_clinic_legend_html
 from rbs.ui.clinic.schedule_csv import build_clinic_schedule_csv, clinic_schedule_csv_filename
@@ -57,6 +57,7 @@ from rbs.ui.clinic.tab import render_clinic_tab
 from rbs.ui.clinic.view_toggle import ClinicViewToggle
 from rbs.ui.deferred_sections import DeferredSections
 from rbs.ui.edit_policy import instance_edit_impact
+from rbs.ui.editor_guard import EditorGuard
 from rbs.ui.grid import render_grid_html
 from rbs.ui.pdf_export import present_pdf_export
 from rbs.ui.residents.tab import render_residents_tab
@@ -122,7 +123,7 @@ def _mount_shell(session: WorkspaceSession) -> None:
             else:
                 # File/workspace controls stay together at the far right of the
                 # primary tier, away from schedule navigation and solve state.
-                with ui.row().classes("rbs-workspace-controls items-center gap-1 no-wrap shrink-0"):
+                with ui.row().classes("rbs-workspace-controls items-center gap-1 no-wrap"):
                     _workspace_selector(session)
                     _save_button(
                         session,
@@ -154,6 +155,8 @@ def _mount_shell(session: WorkspaceSession) -> None:
                         )
                         .classes("rbs-solve-button whitespace-nowrap")
                     )
+                    with solve_button:
+                        ui.tooltip("Solve schedule")
                     if session.solving:
                         solve_button.props("disable")
     with session.body:
@@ -173,8 +176,7 @@ def _mount_shell(session: WorkspaceSession) -> None:
         ):
             for name in TAB_NAMES:
                 tab = getattr(session.navigation, name)
-                classes = "min-w-0 max-w-full" if name == "block_schedule" else ""
-                with ui.tab_panel(tab).classes(classes):
+                with ui.tab_panel(tab).classes("p-0 min-w-0 max-w-full"):
                     session.panels[name] = ui.column().classes("w-full min-w-0")
         # Rendering every editor up front delays hydration and makes the visible
         # controls appear ready before their event connection is usable. Populate
@@ -214,13 +216,16 @@ def _workspace_selector(session: WorkspaceSession) -> None:
     from nicegui import ui
 
     workspaces = session.store.list()
-    options = {ws.id: f"{ws.name} ({ws.academic_year})" for ws in workspaces}
+    options = {
+        ws.id: ws.name if ws.academic_year in ws.name else f"{ws.name} ({ws.academic_year})"
+        for ws in workspaces
+    }
     ui.select(
         options,
         value=session.workspace_id,
         label="Workspace",
         on_change=lambda e: _switch(session, e.value),
-    ).props("dense outlined options-dense").classes("rbs-workspace-selector w-64 shrink-0")
+    ).props("dense outlined options-dense").classes("rbs-workspace-selector min-w-0")
 
 
 def _empty_header_actions(session: WorkspaceSession) -> None:
@@ -255,7 +260,7 @@ def _empty_header_actions(session: WorkspaceSession) -> None:
                     if documents is None
                     else lambda: new_native_document(session)
                 ),
-            ).props("flat no-caps color=white")
+            ).props(button_props(TERTIARY_BUTTON_PROPS, "color=white"))
             if documents is None:
                 _rbsc_restore_upload(handle_upload, label="Open", in_header=True)
             else:
@@ -263,7 +268,7 @@ def _empty_header_actions(session: WorkspaceSession) -> None:
                     "Open",
                     icon="folder_open",
                     on_click=lambda: open_native_document(session),
-                ).props("flat no-caps color=white")
+                ).props(button_props(TERTIARY_BUTTON_PROPS, "color=white"))
         with (
             ui.button(icon="more_vert")
             .props(
@@ -414,19 +419,32 @@ def _render_block_schedule(session: WorkspaceSession, workspace: Workspace) -> N
     with page_shells.schedule_canvas(
         "Block schedule",
         subtitle="Review weekly block assignments across the academic year.",
-        with_header_actions=True,
     ) as header_actions:
-        assert header_actions is not None
         with header_actions:
-            block_past = ui.checkbox(
-                "Show past weeks",
-                value=bool(session.show_past_block_weeks),
-            ).props("dense")
-            ui.button(
-                "Export to PDF",
-                icon="picture_as_pdf",
-                on_click=export_to_pdf,
-            ).props(button_props(SECONDARY_BUTTON_PROPS, "dense"))
+            if instance.residents:
+                block_past = ui.checkbox(
+                    "Show past weeks",
+                    value=bool(session.show_past_block_weeks),
+                ).props("dense")
+            export_buttons(on_pdf=export_to_pdf)
+
+        if not instance.residents:
+            def open_residents() -> None:
+                if session.navigation is not None:
+                    session.navigation.tabs.set_value(session.navigation.residents)
+
+            with page_shells.empty_state(
+                icon="group_add",
+                title="No residents yet",
+                description="Add residents and their training levels to start your block schedule.",
+            ):
+                ui.button(
+                    "Go to residents",
+                    icon="people",
+                    on_click=open_residents,
+                ).props(PRIMARY_BUTTON_PROPS).classes("mt-2")
+            return
+
         grid = ui.column().classes("w-full min-w-0 gap-2")
 
         def render_grid() -> None:
@@ -498,13 +516,13 @@ def _schedule_context_menu(
     with board:
         with ui.context_menu() as menu:
             ui.menu_item(
-                "Go to resident" if clinic else "Go to Resident",
+                "Go to resident",
                 on_click=lambda: navigate("residents"),
             )
             rotation_item = None
             if not clinic:
                 rotation_item = ui.menu_item(
-                    "Go to Rotation", on_click=lambda: navigate("rotations"),
+                    "Go to rotation", on_click=lambda: navigate("rotations"),
                 )
 
     def select(event) -> None:
@@ -688,17 +706,19 @@ def _render_clinic_schedule(session: WorkspaceSession, workspace: Workspace) -> 
     with page_shells.schedule_canvas(
         "Clinic schedule",
         subtitle="Review clinic staffing by week, site, and half-day.",
-    ):
+    ) as header_actions:
+        with header_actions:
+            clinic_past = ui.checkbox(
+                "Show past weeks",
+                value=bool(session.show_past_clinic_weeks),
+            ).props("dense")
+            export_buttons(on_csv=export_clinic_csv, on_pdf=export_clinic_pdf)
         with page_shells.toolbar(extra_classes="rbs-clinic-toolbar"):
             legend = _html(
                 render_clinic_legend_html(instance.clinic_policy),
                 classes="rbs-clinic-toolbar-key min-w-0",
             )
             with page_shells.toolbar_actions(extra_classes="rbs-clinic-toolbar-controls"):
-                clinic_past = ui.checkbox(
-                    "Show past weeks",
-                    value=bool(session.show_past_clinic_weeks),
-                ).props("dense")
                 clinic_view = (
                     ClinicViewToggle(value=session.clinic_schedule_view)
                     .props("no-caps dense unelevated rounded aria-label='Clinic schedule view'")
@@ -719,16 +739,6 @@ def _render_clinic_schedule(session: WorkspaceSession, workspace: Workspace) -> 
                 clinic_site.tooltip(
                     "In the attending view, shows Precepting Clinic work at the selected site"
                 )
-                ui.button(
-                    "Export CSV",
-                    icon="table_view",
-                    on_click=export_clinic_csv,
-                ).props(button_props(SECONDARY_BUTTON_PROPS, "dense"))
-                ui.button(
-                    "Export PDF",
-                    icon="picture_as_pdf",
-                    on_click=export_clinic_pdf,
-                ).props(button_props(SECONDARY_BUTTON_PROPS, "dense"))
 
         clinic_schedule = ui.column().classes("rbs-clinic-views w-full min-w-0 gap-2")
         with clinic_schedule:
@@ -846,7 +856,7 @@ async def _present_csv_export(
 RESIDENT_DETAIL_REGION = "resident_detail"
 
 
-def _refresh_resident_detail(session: WorkspaceSession, panel) -> None:
+def _refresh_resident_detail(session: WorkspaceSession, panel, guard: EditorGuard) -> None:
     """Redraw the open resident without rebuilding the directory beside them.
 
     Re-entering the tab renderer rebuilds the save callbacks against the current
@@ -854,7 +864,7 @@ def _refresh_resident_detail(session: WorkspaceSession, panel) -> None:
     """
     workspace = _workspace_for_render(session)
     if workspace is not None:
-        _render_residents(session, workspace, detail_panel=panel)
+        _render_residents(session, workspace, detail_panel=panel, guard=guard)
 
 
 def _render_residents(
@@ -862,7 +872,12 @@ def _render_residents(
     workspace: Workspace,
     *,
     detail_panel=None,
+    guard: EditorGuard | None = None,
 ) -> None:
+    # The directory outlives detail-only refreshes and must guard the current draft.
+    if guard is None:
+        guard = EditorGuard()
+
     def select_resident(resident_id: str | None) -> None:
         if resident_id != session.resident_id:
             session.resident_block_schedule_editing = False
@@ -962,6 +977,7 @@ def _render_residents(
         workspace.instance,
         workspace.latest_schedule,
         detail_panel=detail_panel,
+        guard=guard,
         on_directory_ready=lambda select: setattr(session, "_select_resident_in_directory", select),
         selected_resident_id=session.resident_id,
         on_select=select_resident,
@@ -987,7 +1003,7 @@ def _render_residents(
             RESIDENT_DETAIL_REGION,
             "residents",
             panel,
-            partial(_refresh_resident_detail, session, panel),
+            partial(_refresh_resident_detail, session, panel, guard),
         )
 
 

@@ -66,6 +66,7 @@ class AttendingPassResult:
 
     work: tuple[AssignedAttendingWork, ...] = ()
     relaxed_weeks: tuple[int, ...] = ()
+    unfinished_weeks: tuple[int, ...] = ()
     uncovered: tuple[tuple[PreceptingKey, int], ...] = ()
     released_locks: tuple[AssignedAttendingWork, ...] = ()
     suppressed_work: tuple[AssignedAttendingWork, ...] = ()
@@ -174,9 +175,9 @@ def schedule_attending_work(
                     deadline=baseline_deadline, balance=balances[week], baseline_only=True,
                 ), weeks,
             ))
-            for week, (placed_work, _violated, short) in zip(weeks, baseline, strict=True):
-                if not short:
-                    balances[week].hint = tuple(placed_work)
+            for week, result in zip(weeks, baseline, strict=True):
+                if result is not None and not result[2]:
+                    balances[week].hint = tuple(result[0])
                 # Baseline costs are not proven objectives: only use its work as
                 # hints, never turn an arbitrary feasible cost into a hard rule.
                 baseline_costs[week] = balances[week].quality_limits
@@ -184,26 +185,42 @@ def schedule_attending_work(
         if baseline is not None and time.perf_counter() >= deadline:
             solved = list(baseline)
         else:
-            solved = list(pool.map(
+            # Give any weeks without an incumbent first use of the remaining time.
+            order = list(range(len(weeks)))
+            if baseline is not None:
+                order.sort(key=lambda i: baseline[i] is not None)
+            results = pool.map(
                 lambda week: _solve_week(
                     problem, week, facts_by_week.get(week, []), needs[week], cp_model,
                     deadline=deadline, balance=balances[week],
-                ), weeks,
-            ))
+                ), (weeks[i] for i in order),
+            )
+            solved = [None] * len(weeks)
+            for index, result in zip(order, results, strict=True):
+                solved[index] = result
     if baseline is not None:
         for index, (original, candidate) in enumerate(zip(baseline, solved, strict=True)):
+            if original is None:
+                continue
             week = weeks[index]
             prior_cost = baseline_costs[week]
             cost = balances[week].quality_limits
             worse = prior_cost is not None and (cost is None or cost > prior_cost)
-            if not original[2] and (candidate[2] or worse or (original[0] and not candidate[0])):
+            if candidate is None or (
+                not original[2] and (candidate[2] or worse or (original[0] and not candidate[0]))
+            ):
                 solved[index] = original
                 balances[week].quality_limits = prior_cost
-    _balance_across_year(
-        problem, facts_by_week, needs, weeks, solved, balances, opportunities,
-        cp_model, deadline=deadline,
+    unfinished = tuple(
+        week for week, result in zip(weeks, solved, strict=True) if result is None
     )
-    for week, (week_work, violated, short) in zip(weeks, solved, strict=True):
+    if not unfinished:
+        _balance_across_year(
+            problem, facts_by_week, needs, weeks, solved, balances, opportunities,
+            cp_model, deadline=deadline,
+        )
+    for week, result in zip(weeks, solved, strict=True):
+        week_work, violated, short = result if result is not None else ([], False, needs[week])
         weekly = facts_by_week.get(week, [])
         work.extend(week_work)
         placed += len(week_work)
@@ -222,6 +239,7 @@ def schedule_attending_work(
     return AttendingPassResult(
         work=tuple(work),
         relaxed_weeks=tuple(relaxed_weeks),
+        unfinished_weeks=unfinished,
         uncovered=tuple(uncovered),
         released_locks=tuple(released),
         suppressed_work=tuple(suppressed),
@@ -274,10 +292,13 @@ def _balance_across_year(
             quality_limits=balances[week].quality_limits,
             hint=tuple(original),
         )
-        candidate, violated, short = _solve_week(
+        result = _solve_week(
             problem, week, facts_by_week.get(week, []), needs[week], cp_model,
             deadline=deadline, balance=balance,
         )
+        if result is None:
+            continue
+        candidate, violated, short = result
         if violated or short:
             continue
         updated = counts.copy()
@@ -298,12 +319,13 @@ def _solve_week(
     deadline: float | None = None,
     balance: PreceptingBalance | None = None,
     baseline_only: bool = False,
-) -> tuple[list[AssignedAttendingWork], bool, dict[tuple[str, Weekday, Session], int]]:
+) -> tuple[list[AssignedAttendingWork], bool, dict[tuple[str, Weekday, Session], int]] | None:
+    """Return a weekly incumbent, or None if the search never found one."""
     placeable = [facts for facts in weekly if facts.open_half_days]
     if not placeable and not need:
         return [], False, {}
     if deadline is not None and time.perf_counter() >= deadline:
-        return [], bool(placeable), dict(need)
+        return None
     precepting_already = Counter(
         (item.clinic_id, item.weekday, item.session)
         for facts in weekly
@@ -341,12 +363,7 @@ def _solve_week(
                 baseline_only=baseline_only,
             )
     except BudgetExpired:
-        return [], bool(placeable), dict(need)
-    if result is None:
-        # Placing nothing always satisfies the relaxed model, so only a
-        # search that ran out of budget ends here. Report the week rather
-        # than abort the whole solve.
-        return [], bool(placeable), dict(need)
+        return None
     return result
 
 

@@ -97,8 +97,6 @@ def expand_occurrences(
     rotations = instance.rotations_by_id
     for resident in instance.residents:
         curriculum = instance.curriculum_for(resident.pgy)
-        if not curriculum.blocks:
-            continue
         seen: dict[tuple[str, int], int] = defaultdict(int)
         manual_blocks = [
             block for block in instance.manual_clinic_blocks if block.resident_id == resident.id

@@ -256,7 +256,7 @@ def _register(workspace_host: WorkspaceHost) -> None:
             active_tab="residents" if selected_resident else "block_schedule",
         )
         session.header = ui.header().classes("rbs-app-header px-4")
-        session.body = ui.column().classes("rbs-page w-full p-4 gap-4")
+        session.body = ui.column().classes("rbs-page w-full min-w-0 gap-4")
         session._render_tab = _render_tab
         session._mount = _mount_shell
         session._refresh_status = _refresh_status_chips

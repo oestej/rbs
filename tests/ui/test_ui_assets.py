@@ -72,10 +72,12 @@ def test_schedule_styles_live_in_packaged_css_assets() -> None:
         grid_css,
         ".rbs-block-schedule-grid col.rbs-block-week-column",
     )
-    assert "width: 56px" in week_column
+    assert "width: var(--rbs-week-width)" in week_column
+    assert "--rbs-week-width: 56px" in grid_css
+    assert "var(--rbs-week-count) * var(--rbs-week-width)" in grid_css
     assert ".rbs-block-name-code" in grid_css
     assert ".rbs-block-name.is-code .rbs-block-name-code" in grid_css
-    assert "scrollWidth > label.clientWidth" in BLOCK_LABEL_FIT_SCRIPT
+    assert "label.scrollWidth > label.clientWidth)" in BLOCK_LABEL_FIT_SCRIPT
     assert "copyRect.right + 16" in BLOCK_LABEL_FIT_SCRIPT
     assert "controlsRect.bottom + 12" in BLOCK_LABEL_FIT_SCRIPT
     assert "horizontalRoom * 0.36" in BLOCK_LABEL_FIT_SCRIPT
@@ -120,8 +122,8 @@ def test_schedule_styles_live_in_packaged_css_assets() -> None:
     assert "@media (max-width: 760px)" in clinic_css
     assert ".rbs-clinic-training-level {\n    display: none;" in clinic_css
     clinic_person = _css_rule(clinic_css, ".rbs-clinic-person")
-    assert "overflow: hidden" in clinic_person
-    assert "text-overflow: ellipsis" in clinic_person
+    assert "white-space: normal" in clinic_person
+    assert "overflow-wrap: anywhere" in clinic_person
     assert "font-size: var(--rbs-type-secondary-size)" in clinic_css
     assert "text-align: center" in clinic_css
     assert all("?v=" in url for url in STYLESHEET_URLS)
@@ -181,7 +183,7 @@ def test_schedule_styles_live_in_packaged_css_assets() -> None:
     assert ".rbs-release-notes-markdown" in app_css
     assert ".rbs-about-notices-button" in app_css
     assert ".rbs-about-license-button" in app_css
-    assert ".rbs-third-party-scroll" in app_css
+    assert ".rbs-viewer-scroll" in app_css
     assert ".rbs-third-party-text" in app_css
     assert "width: min(96vw, 1080px)" in app_css
     assert "max-width: min(96vw, 1080px)" in app_css
@@ -242,8 +244,9 @@ def test_schedule_styles_live_in_packaged_css_assets() -> None:
     assert "min-width: 0" in elective_scroll
     clinic_week = _css_rule(app_css, ".rbs-clinic-week-grid")
     assert "max-width: 100%" in clinic_week
-    assert "repeat(7, minmax(7rem, 1fr))" in clinic_week
-    assert "overflow-x: auto" in clinic_week
+    assert "repeat(7, minmax(0, 1fr))" in clinic_week
+    assert "container-type: inline-size" in clinic_week
+    assert "@container (max-width: 1024px)" in app_css
     assert ".rbs-master-directory-body" in app_css
     assert ".rbs-master-detail-panel > :only-child" in app_css
     assert ".rbs-master-detail-panel > :only-child > .rbs-master-detail:last-child" in app_css

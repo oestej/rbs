@@ -143,25 +143,17 @@
   --rbs-shadow-raised-color: rgb(32 43 54 / 18%);
   --rbs-shadow-strong-color: rgb(32 43 54 / 24%);
   --rbs-shadow-text-color: rgb(32 43 54 / 32%);
-  --rbs-shadow-avatar: inset 0 1px 0 var(--rbs-surface-highlight),
-    0 2px 5px var(--rbs-shadow-raised-color);
-  --rbs-shadow-avatar-large: inset 0 1px 0 var(--rbs-surface-highlight),
-    0 3px 8px var(--rbs-shadow-raised-color);
   --rbs-shadow-swatch-selected: 0 0 0 2px var(--rbs-ink),
     0 2px 5px var(--rbs-shadow-strong-color);
   --rbs-shadow-sticky-bottom: 0 -5px 16px var(--rbs-shadow-low-color);
 
   /* State outlines are effects rather than elevation. Naming them here keeps
    * their width and hierarchy consistent across scheduling surfaces. */
-  --rbs-effect-selection-rail: inset 4px 0 0 var(--rbs-primary);
   --rbs-effect-border-outline: 0 0 0 1px var(--rbs-border-strong);
-  --rbs-effect-primary-outline: inset 0 0 0 1px var(--rbs-primary-border-soft);
   --rbs-effect-warning-outline: inset 0 0 0 2px var(--rbs-warning-accent);
   --rbs-effect-warning-outline-subtle: inset 0 0 0 1px var(--rbs-warning-border);
   --rbs-effect-warning-outline-strong: inset 0 0 0 3px var(--rbs-warning-accent);
-  --rbs-effect-secondary-outline: inset 0 0 0 3px var(--rbs-secondary);
   --rbs-effect-warning-underline: inset 0 -3px 0 var(--rbs-warning-accent);
-  --rbs-effect-surface-halo: 0 0 0 3px var(--rbs-surface-halo);
 
   /* Motion */
   --rbs-motion-none: 0s;
@@ -214,6 +206,25 @@ body {
   --rbs-surface-glass-muted: color-mix(in srgb, var(--rbs-white) 72%, transparent);
   --rbs-surface-highlight: color-mix(in srgb, var(--rbs-white) 20%, transparent);
   --rbs-surface-halo: color-mix(in srgb, var(--rbs-white) 85%, transparent);
+  /* Resolve theme-dependent effects where the workspace colors are set. */
+  --rbs-effect-selection-rail: inset 4px 0 0 var(--rbs-primary);
+  --rbs-effect-primary-outline: inset 0 0 0 1px var(--rbs-primary-border-soft);
+  --rbs-effect-secondary-outline: inset 0 0 0 3px var(--rbs-secondary);
+  --rbs-effect-surface-halo: 0 0 0 3px var(--rbs-surface-halo);
+  --rbs-shadow-rotation-band: inset 0 1px 0 var(--rbs-surface-highlight),
+    var(--rbs-shadow-low);
+
+  margin: 0;
+  background: var(--rbs-canvas);
+  color: var(--rbs-text);
+  font-family: var(--rbs-font-ui);
+  font-size: var(--rbs-type-body-size);
+  font-weight: var(--rbs-weight-regular);
+  line-height: var(--rbs-type-body-leading);
+}
+
+/* Resolve data colors on the element that owns the custom properties. */
+.rbs-rotation-code-avatar {
   --rbs-rotation-code-border: color-mix(
     in srgb,
     var(--rbs-rotation-code-color, var(--rbs-primary)) 72%,
@@ -224,23 +235,20 @@ body {
     var(--rbs-rotation-code-color, var(--rbs-primary)) 24%,
     transparent
   );
+  --rbs-shadow-avatar: inset 0 1px 0 var(--rbs-surface-highlight),
+    0 2px 5px var(--rbs-shadow-raised-color);
+  --rbs-shadow-avatar-large: inset 0 1px 0 var(--rbs-surface-highlight),
+    0 3px 8px var(--rbs-shadow-raised-color);
+  --rbs-shadow-avatar-selected: inset 0 1px 0 var(--rbs-surface-highlight),
+    0 0 0 2px var(--rbs-white), 0 0 0 4px var(--rbs-rotation-code-ring);
+}
+
+.rbs-clinic-config-card {
   --rbs-clinic-color-soft: color-mix(
     in srgb,
     var(--rbs-clinic-color, var(--rbs-primary)) 5%,
     var(--rbs-white)
   );
-  --rbs-shadow-rotation-band: inset 0 1px 0 var(--rbs-surface-highlight),
-    var(--rbs-shadow-low);
-  --rbs-shadow-avatar-selected: inset 0 1px 0 var(--rbs-surface-highlight),
-    0 0 0 2px var(--rbs-white), 0 0 0 4px var(--rbs-rotation-code-ring);
-
-  margin: 0;
-  background: var(--rbs-canvas);
-  color: var(--rbs-text);
-  font-family: var(--rbs-font-ui);
-  font-size: var(--rbs-type-body-size);
-  font-weight: var(--rbs-weight-regular);
-  line-height: var(--rbs-type-body-leading);
 }
 
 /* Semantic typography: feature modules choose intent, not framework scale. */

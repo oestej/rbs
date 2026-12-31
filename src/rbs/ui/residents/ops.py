@@ -10,6 +10,7 @@ from rbs.clinic_locks import (
     clinic_slot_is_locked,
 )
 from rbs.models.clinic import clinic_slot_date
+from rbs.models.clinic_site import ALL_CLINIC_SITES
 from rbs.models.color_scheme import contrasting_text_color
 from rbs.models.enums import RotationKind, Session, Weekday
 from rbs.models.instance import SchedulerInput, SolverProblem
@@ -24,7 +25,7 @@ from rbs.ui.clinic.projection import (
     clinic_weekdays,
     occupancy,
     occupant_site,
-    site_headcount,
+    site_capacity_points,
 )
 from rbs.ui.schedule_projection import rotation_color_class, visible_week_numbers
 from rbs.ui.visual_tokens import SPECIAL_EVENT as SPECIAL_EVENT_COLOR
@@ -753,7 +754,7 @@ def resident_clinic_target_conflicts(
         policy = instance.clinic_policy
         site_id = source_slot.site or policy.primary_site_id
         allowed_sites = policy.resolve_site_ids(source_slot.allowed_sites)
-        if allowed_sites and site_id not in allowed_sites:
+        if allowed_sites and site_id in policy.site_ids and site_id not in allowed_sites:
             reasons.append(
                 f"{policy.site_name(site_id)} is outside this clinic block's allowed sites."
             )
@@ -855,15 +856,18 @@ def _resident_clinic_preceptor_conflicts(
         )
     board = clinic_occupancy if clinic_occupancy is not None else occupancy(instance, schedule)
     people = board.get((week, weekday, session), [])
-    filled = site_headcount(people, site_id)
-    if any(
-        person.resident_id == resident_id and occupant_site(person) == site_id for person in people
-    ):
-        # An occupied resident-calendar target is replaced or swapped out, so it
-        # does not consume capacity while evaluating the incoming block.
-        filled -= 1
-    if filled >= maximum:
-        return (f"{site_name} is at capacity for this half-day ({filled} of {maximum} residents).",)
+    # A swap replaces this resident's existing slot. Charge the incoming
+    # resident exactly once, using the same units as schedule validation.
+    filled = site_capacity_points(
+        [person for person in people if person.resident_id != resident_id], site_id
+    )
+    resident = instance.residents_by_id[resident_id]
+    needed = instance.clinic_capacity_for_pgy(resident.pgy)
+    if filled + needed > maximum:
+        return (
+            f"{site_name} has insufficient capacity for this half-day "
+            f"({filled} of {maximum} capacity points used, {needed} needed).",
+        )
     return ()
 
 
@@ -1194,16 +1198,22 @@ def change_resident_clinic_slot_site(
     if clinic_slot_is_locked(instance, slot, week, today=today):
         raise ValueError("This clinic block is locked. Unlock it before changing its site.")
     policy = instance.clinic_policy
-    current_site = slot.site or policy.primary_site_id
+    current_site = slot.site
+    if current_site is None and not schedule.is_working_draft:
+        current_site = policy.primary_site_id
     original_site = slot.manual_override_original_site or current_site
+    if original_site not in policy.site_ids:
+        original_site = None
     if current_site == site_id and slot.manual_override_original_site is None:
         return schedule
     resetting_site = site_id == original_site
-    candidate = slot.model_copy(
-        update={
-            "site": site_id,
-            "manual_override_original_site": None if resetting_site else original_site,
-        }
+    candidate = slot.revised(
+        site=site_id,
+        manual_override_original_site=None if resetting_site else original_site,
+        allowed_sites=[
+            item for item in slot.allowed_sites
+            if item == ALL_CLINIC_SITES or item in policy.site_ids
+        ],
     )
     clinic_occupancy = occupancy(instance, schedule)
     capacity_view = schedule_capacity_view(instance, schedule)
@@ -1304,6 +1314,8 @@ def _materialized_assignment_clinic_slots(
     assignment: Assignment,
 ) -> list[AssignedClinic]:
     slots = assignment.clinic_slots
+    if assignment.has_empty_clinic_schedule:
+        return []
     if any(slot.week is not None for slot in slots):
         return sorted(
             [slot for slot in slots if slot.week is not None],

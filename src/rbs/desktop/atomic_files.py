@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -53,3 +55,22 @@ def fsync_directory(directory: Path) -> None:
     except OSError:
         # Replacement is still atomic when directory syncing is unsupported.
         pass
+
+
+@contextmanager
+def exclusive_file_lock(lock_path: Path):
+    """Lock a stable sibling file across atomic replacements of the protected file."""
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
+    try:
+        if os.fstat(descriptor).st_size == 0:
+            os.write(descriptor, b"\0")
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        locked = True
+        yield
+    finally:
+        if locked:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)

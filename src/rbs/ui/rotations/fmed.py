@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from rbs.models.enums import RotationKind
 from rbs.models.instance import SchedulerInput
 from rbs.models.rotation import rotation_display_sort_key
-from rbs.ui import master_detail
+from rbs.ui import master_detail, page_shells
 from rbs.ui.drafts import Draft
 from rbs.ui.editor_common import (
     _as_int,
@@ -152,25 +152,21 @@ def _open_fmed_pgy_rules_dialog(
                 "rbs-fmed-rules-title rbs-type-dialog-title whitespace-nowrap"
             )
             with (
-                ui.tabs()
-                .props("dense no-caps inline-label align=left mobile-arrows outside-arrows")
-                .classes("rbs-fmed-rules-tabs min-w-0") as tabs
+                page_shells.section_tabs()
+                .classes("rbs-fmed-rules-tabs") as tabs
             ):
-                general_tab = ui.tab("fmed_rules_general", label="General", icon="tune")
+                general_tab = ui.tab("fmed_rules_general", label="General")
                 pgy_tab = ui.tab(
                     "fmed_rules_pgy",
                     label="Training-level rules",
-                    icon="groups",
                 )
                 clinic_tab = ui.tab(
                     "fmed_rules_clinic",
                     label="Clinic",
-                    icon="event_available",
                 )
                 overrides_tab = ui.tab(
                     "fmed_rules_overrides",
                     label="Resident overrides",
-                    icon="person_add",
                 )
             ui.space()
             ui.button(icon="close", on_click=dialog.close).props(
@@ -197,12 +193,6 @@ def _open_fmed_pgy_rules_dialog(
             with ui.tab_panel(pgy_tab).classes("h-full p-0"):
                 with ui.scroll_area().classes("h-full w-full"):
                     with ui.column().classes("w-full gap-4 p-6"):
-                        with ui.column().classes("gap-1"):
-                            ui.label("Training-level rules").classes("rbs-type-section-title")
-                            ui.label(
-                                "Configure staffing limits, block formats, requirements, "
-                                "and elective eligibility for each training level."
-                            ).classes("rbs-type-caption rbs-text-muted")
                         refresh_repeatable = _elective_repeatable_header(
                             elective_draft,
                             title="Elective repeat rules",

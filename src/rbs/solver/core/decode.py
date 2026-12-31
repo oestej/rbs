@@ -25,7 +25,7 @@ from rbs.solver.core.clinic_allocation import (
 from rbs.solver.core.clinic_seating import solved_seating
 from rbs.solver.core.context import CompiledProblem
 from rbs.solver.diagnostic_summaries import validation_failure_diagnostics
-from rbs.solver.planning import Occurrence, effective_lock_rotation_id, weeks_covered
+from rbs.solver.planning import Occurrence, weeks_covered
 from rbs.solver.reference import changed_resident_weeks
 from rbs.solver.validation import validate_schedule
 
@@ -57,7 +57,7 @@ def decode_solution(
             chosen.append((occurrence, selected[0]))
 
     effective_locks = {
-        (lock.resident_id, week): (effective_lock_rotation_id(instance, lock), lock.elective)
+        (lock.resident_id, week): lock
         for lock in instance.locks
         for week in lock.weeks
     }
@@ -70,8 +70,8 @@ def decode_solution(
         locked = [
             week
             for week in block_weeks
-            if effective_locks.get((occurrence.resident_id, week))
-            == (occurrence.rotation_id, occurrence.elective)
+            if (pin := effective_locks.get((occurrence.resident_id, week))) is not None
+            and pin.matches_rotation(occurrence.rotation_id, occurrence.elective)
         ]
         solved_clinic = _solved_clinic(
             occurrence,
@@ -208,15 +208,25 @@ def decode_solution(
             f"resident-week placements; {changed_weeks} changed"
         )
     validation = validate_schedule(instance, schedule)
+    # Solver options belong to this run. A later change to application
+    # preferences must not invalidate a previously saved document.
+    errors = list(validation.errors)
+    minimum = context.options.min_clinic_blocks_per_week
+    maximum = context.options.max_clinic_blocks_per_week
+    for week, count in enumerate(weekly_blocks, start=1):
+        if minimum is not None and count < minimum:
+            errors.append(f"Week {week} has {count} Clinic blocks, below the minimum of {minimum}")
+        if maximum is not None and count > maximum:
+            errors.append(f"Week {week} has {count} Clinic blocks, above the maximum of {maximum}")
     diagnostics = validation_failure_diagnostics(
         instance,
         schedule,
-        validation.errors,
+        tuple(errors),
     )
     final_status = final_status_for(
         solver_status,
         postprocessed=allocation_result.postprocessed,
-        valid=not validation.errors,
+        valid=not errors,
     )
     allocation_shortfalls = [
         f"{instance.clinic_policy.site_name(clinic_id)} target shortfall: "
@@ -228,7 +238,7 @@ def decode_solution(
     schedule.meta = schedule.meta.model_copy(
         update={
             "status": final_status,
-            "validation_errors": list(validation.errors),
+            "validation_errors": errors,
             "diagnostics": diagnostics,
             "validation_warnings": [
                 *validation.warnings,

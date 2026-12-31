@@ -197,6 +197,17 @@ class Assignment(StrictModel):
     vacation_weeks_during_block: list[int] = Field(default_factory=list)
     locked_weeks: list[int] = Field(default_factory=list)
 
+    @property
+    def has_empty_clinic_schedule(self) -> bool:
+        """An explicit block with no slots has no scheduled attendance.
+
+        Older, unshaped Clinic assignments used an empty template to mean
+        the regular week. An edited template can also be deliberately empty.
+        """
+        return not self.clinic_slots and (
+            self.block_start_week is not None or bool(self.manual_clinic_baselines)
+        )
+
     @model_validator(mode="after")
     def consistent_range(self) -> "Assignment":
         expected = list(range(self.start_week, self.end_week + 1))

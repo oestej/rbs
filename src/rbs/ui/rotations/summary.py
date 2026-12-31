@@ -19,6 +19,7 @@ from rbs.models.rotation import (
     Rotation,
 )
 from rbs.models.schedule import Schedule
+from rbs.ui import page_shells
 from rbs.ui.editor_common import (
     _academic_block_name,
     _academic_block_start_for_week,
@@ -41,6 +42,13 @@ def _rotation_summary(
 ) -> None:
     from nicegui import ui
 
+    if not instance.residents:
+        page_shells.empty_state(
+            icon="group_add",
+            title="No residents yet",
+            description="Add residents to see rotation totals by training level.",
+        )
+        return
     ui.html(
         _rotation_summary_html(
             instance,
@@ -113,7 +121,8 @@ def _rotation_summary_html(
             )
         sections.append(f'<tbody class="rbs-pgy-section">{"".join(rows)}</tbody>')
     return (
-        '<div class="rbs-grid-wrap rbs-rotation-summary-wrap">'
+        '<div class="rbs-grid-wrap rbs-rotation-summary-wrap" tabindex="0" '
+        'aria-label="Rotation totals by resident">'
         '<table class="rbs-grid rbs-rotation-summary-table">'
         '<colgroup><col class="pgy"><col class="resident">'
         '<col class="time"><col class="missing"><col class="time"><col class="time">'
@@ -259,7 +268,6 @@ def _rotation_identity(
     rotation: Rotation,
     *,
     instance: SchedulerInput | None = None,
-    editing: bool = False,
 ) -> None:
     from nicegui import ui
 
@@ -272,10 +280,7 @@ def _rotation_identity(
         ):
             ui.label(rotation.code).classes("rbs-rotation-code-text")
         with ui.column().classes("min-w-0 gap-1"):
-            with ui.row().classes("items-center gap-2"):
-                ui.label(rotation.name).classes("rbs-type-page-title")
-                if editing:
-                    ui.badge("Editing", color="secondary").props("outline")
+            ui.label(rotation.name).classes("rbs-type-dialog-title")
             ui.label(
                 f"{_configured_training_level_label(rotation, instance)} · "
                 f"{_configured_duration_label(rotation)}"

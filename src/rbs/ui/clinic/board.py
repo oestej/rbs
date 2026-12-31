@@ -490,9 +490,14 @@ def _display_label_html(person: ClinicOccupant) -> str:
     training_level = html.escape(
         person.training_level_code or default_training_level_code(person.pgy)
     )
+    missing = (
+        f" · {html.escape(person.site_name)}"
+        if not person.admin and person.site is None and person.site_name
+        else ""
+    )
     return (
         f'<span class="rbs-clinic-training-level">{training_level}</span> '
-        f'{_name_html(person.name)}'
+        f'{_name_html(person.name)}{missing}'
     )
 
 
